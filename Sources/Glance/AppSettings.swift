@@ -99,8 +99,8 @@ final class AppSettings {
     var providerOrder: [Provider] { didSet { save() } }
     /// Notify when an account loses its session (expired token, logged out).
     var connectionAlerts: Bool { didSet { save() } }
-    /// Morning notification at 9:00 with what's left of the week and yesterday's use.
-    /// Hour of the morning summary (8–12), or nil to not receive it.
+    /// Hour (8–12) of the morning summary, with what's left of the week and yesterday's use, or nil to
+    /// not receive it.
     var dailySummaryHour: Int? { didSet { save() } }
     static let dailySummaryHours = [8, 9, 10, 11, 12]
     /// Spin the provider's logo in the menu bar while Claude Code or Codex are working.

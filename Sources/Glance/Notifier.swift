@@ -18,6 +18,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
+    /// Shows it now, or when `trigger` says. A later one with the same `id` replaces it.
+    private func send(_ id: String, title: String, body: String, trigger: UNNotificationTrigger? = nil) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+    }
+
     func check(_ account: AccountConfig, name: String, windows: [UsageWindow]) {
         let center = UNUserNotificationCenter.current()
         let title = "\(account.provider.title) · \(name)"
@@ -45,31 +54,23 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             // Red (once per cycle). Crossing both thresholds between two readings only sends the red one.
             if due == .critical {
                 sent += [redKey, key]
-                let content = UNMutableNotificationContent()
-                content.title = title
-                content.body = tr("Casi sin margen: te queda un \(left)% \(Self.limitName(window.label))",
-                                  "Almost out: \(left)% left \(Self.limitName(window.label))") + resetText
-                content.sound = .default
-                center.add(UNNotificationRequest(identifier: redKey, content: content, trigger: nil))
+                send(redKey, title: title,
+                     body: tr("Casi sin margen: te queda un \(left)% \(Self.limitName(window.label))",
+                              "Almost out: \(left)% left \(Self.limitName(window.label))") + resetText)
             }
             // Orange (once per cycle).
             if due == .warning {
                 sent.append(key)
-                let content = UNMutableNotificationContent()
-                content.title = title
-                content.body = tr("Te queda un \(left)% \(Self.limitName(window.label))", "You have \(left)% left \(Self.limitName(window.label))") + resetText
-                content.sound = .default
-                center.add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
+                send(key, title: title,
+                     body: tr("Te queda un \(left)% \(Self.limitName(window.label))", "You have \(left)% left \(Self.limitName(window.label))") + resetText)
             }
 
             if settings.resetAlerts, let reset = window.resetsAt, reset > Date() {
-                let content = UNMutableNotificationContent()
-                content.title = title
-                content.body = tr("Vuelves a tener el 100 % \(Self.limitName(window.label))", "You're back to 100 % \(Self.limitName(window.label))")
-                content.sound = .default
                 // Same identifier replaces any earlier schedule for this window.
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(reset.timeIntervalSinceNow, 1), repeats: false)
-                center.add(UNNotificationRequest(identifier: resetID, content: content, trigger: trigger))
+                send(resetID, title: title,
+                     body: tr("Vuelves a tener el 100 % \(Self.limitName(window.label))", "You're back to 100 % \(Self.limitName(window.label))"),
+                     trigger: trigger)
             } else {
                 center.removePendingNotificationRequests(withIdentifiers: [resetID])
             }
@@ -104,13 +105,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard UserDefaults.standard.string(forKey: DefaultsKey.dailySummaryDate) != today else { return }
         UserDefaults.standard.set(today, forKey: DefaultsKey.dailySummaryDate)
 
-        let content = UNMutableNotificationContent()
-        content.title = tr("Tu resumen de hoy", "Your summary for today")
-        content.body = lines.joined(separator: "\n")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "summary|\(today)", content: content, trigger: nil))
+        send("summary|\(today)", title: tr("Tu resumen de hoy", "Your summary for today"),
+             body: lines.joined(separator: "\n"))
     }
-
 
     /// Once per outage: when an account starts needing the user (see `deservesAlert`). Cleared when it works again,
     /// so a later outage notifies again.
@@ -127,17 +124,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard settings.connectionAlerts, !account.muted else { return }
 
         let command = account.provider == .claude ? "claude" : "codex"
-        let content = UNMutableNotificationContent()
-        content.title = "\(account.provider.title) · \(name)"
-        content.body = problem.needsLogin
-            ? tr("Glance ha perdido la sesión y no puede leer tu uso. Abre \(command) en la terminal e inicia sesión.",
-                 "Glance lost the session and can't read your usage. Open \(command) in the terminal and sign in.")
-            : tr("Hace días que no usas \(account.provider.title) y Glance no puede leer tu uso. Abre \(account.provider.title) y envía un mensaje para recuperarlo.",
-                 "You haven't used \(account.provider.title) for days and Glance can't read your usage. Open \(account.provider.title) and send a message to get it back.")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "broken|\(key)", content: content, trigger: nil))
+        send("broken|\(key)", title: "\(account.provider.title) · \(name)",
+             body: problem.needsLogin
+                 ? tr("Glance ha perdido la sesión y no puede leer tu uso. Abre \(command) en la terminal e inicia sesión.",
+                      "Glance lost the session and can't read your usage. Open \(command) in the terminal and sign in.")
+                 : tr("Hace días que no usas \(account.provider.title) y Glance no puede leer tu uso. Abre \(account.provider.title) y envía un mensaje para recuperarlo.",
+                      "You haven't used \(account.provider.title) for days and Glance can't read your usage. Open \(account.provider.title) and send a message to get it back."))
     }
-
 
     /// Once per session, during its last day, so there's time to sign in before it stops working.
     func checkSessionEnd(_ account: AccountConfig, name: String, endsAt: Date?) {
@@ -151,24 +144,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let time = UsageWindow.formatTime(endsAt)
         let when = Calendar.current.isDateInToday(endsAt) ? tr("hoy a las \(time)", "today at \(time)")
                                                           : tr("mañana a las \(time)", "tomorrow at \(time)")
-        let content = UNMutableNotificationContent()
-        content.title = "\(account.provider.title) · \(name)"
-        content.body = tr("La sesión caduca \(when). Ejecuta claude y escribe /login para renovarla.",
-                          "The session expires \(when). Run claude and type /login to renew it.")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sessionEnd|\(key)", content: content, trigger: nil))
+        send("sessionEnd|\(key)", title: "\(account.provider.title) · \(name)",
+             body: tr("La sesión caduca \(when). Ejecuta claude y escribe /login para renovarla.",
+                      "The session expires \(when). Run claude and type /login to renew it."))
     }
 
     /// Once per published build. Clicking it opens the panel, where the install button is.
     func notifyUpdate(_ release: UpdateRelease) {
         guard settings.updateAlerts, UserDefaults.standard.integer(forKey: DefaultsKey.updateNotified) < release.build else { return }
         UserDefaults.standard.set(release.build, forKey: DefaultsKey.updateNotified)
-        let content = UNMutableNotificationContent()
-        content.title = tr("Hay una nueva versión de Glance", "There's a new version of Glance")
-        content.body = tr("Pulsa aquí para instalar \(release.title(currentVersion: appShortVersion)).",
-                          "Click here to install \(release.title(currentVersion: appShortVersion)).")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "update", content: content, trigger: nil))
+        send("update", title: tr("Hay una nueva versión de Glance", "There's a new version of Glance"),
+             body: tr("Pulsa aquí para instalar \(release.title(currentVersion: appShortVersion)).",
+                      "Click here to install \(release.title(currentVersion: appShortVersion))."))
     }
 
     /// `lastWarned` is the end date of the session already warned about; the same session can
@@ -196,28 +183,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         lastSent[key] = Date().timeIntervalSince1970
         UserDefaults.standard.set(lastSent, forKey: DefaultsKey.paceSent)
 
-        let duration = Self.durationFormatter.string(from: left) ?? ""
+        let duration = UsageWindow.durationFormatter.string(from: left) ?? ""
         let limit = window.label == UsageWindow.weekLabel
             ? tr("el límite semanal", "the weekly limit")
             : window.label == UsageWindow.fiveHourLabel ? tr("las 5 horas", "the 5-hour limit") : window.label
-        let content = UNMutableNotificationContent()
-        content.title = "\(account.provider.title) · \(name)"
-        content.body = tr("A este ritmo te quedas sin \(limit) en \(duration)", "At this pace you'll run out of \(limit) in \(duration)")
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "pace|\(key)", content: content, trigger: nil))
+        send("pace|\(key)", title: "\(account.provider.title) · \(name)",
+             body: tr("A este ritmo te quedas sin \(limit) en \(duration)", "At this pace you'll run out of \(limit) in \(duration)"))
     }
-
-    /// "40 min", "1 h 20 min", "2 d 3 h".
-    private static let durationFormatter: DateComponentsFormatter = {
-        let f = DateComponentsFormatter()
-        var calendar = Calendar.current
-        calendar.locale = L10n.locale
-        f.calendar = calendar
-        f.allowedUnits = [.day, .hour, .minute]
-        f.unitsStyle = .short
-        f.maximumUnitCount = 2
-        return f
-    }()
 
     /// "de las 5 horas" / "del límite semanal" (English: "of the 5-hour limit" / "of the weekly limit").
     private static func limitName(_ label: String) -> String {

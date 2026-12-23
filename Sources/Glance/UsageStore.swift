@@ -11,7 +11,6 @@ final class UsageStore {
     }
     var snapshots: [UUID: AccountSnapshot] = [:]
     var isRefreshing = false
-    var lastRefresh: Date?
 
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var summaryLoop: Task<Void, Never>?
@@ -95,7 +94,7 @@ final class UsageStore {
             return
         }
         isRefreshing = true
-        defer { isRefreshing = false; lastRefresh = Date(); scheduleRetry() }
+        defer { isRefreshing = false; scheduleRetry() }
         await readAccounts(force: force)
         while forceAgain {
             forceAgain = false
@@ -254,8 +253,7 @@ final class UsageStore {
     }
 
     func displayName(_ account: AccountConfig) -> String {
-        if !account.alias.isEmpty { return account.alias }
-        return snapshots[account.id]?.email ?? account.path
+        snapshots[account.id]?.email ?? account.path
     }
 
     static func detectProvider(at url: URL) -> Provider? {

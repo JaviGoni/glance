@@ -8,8 +8,6 @@ struct WelcomeView: View {
     let onClose: () -> Void
     @State private var checking = false
 
-    static let showRequest = Notification.Name("GlanceShowWelcome")
-
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -215,8 +213,8 @@ private struct ProviderCheck: View {
             return tr("Si no lo usas, no pasa nada: no aparecerá en el panel. Si quieres usarlo, úsalo desde la app de ChatGPT o instálalo con este comando y ejecuta `codex login`.",
                       "If you don't use it, that's fine: it won't appear in the panel. To use it, use it from the ChatGPT app or install it with this command and run `codex login`.")
         case (_, .hidden):
-            return tr("No aparecerá en el panel. Puedes volver a mostrarlo en Ajustes → General → Proveedores.",
-                      "It won't appear in the panel. You can show it again in Settings → General → Providers.")
+            return tr("No aparecerá en el panel. Puedes volver a mostrarlo en Ajustes → Cuentas.",
+                      "It won't appear in the panel. You can show it again in Settings → Accounts.")
         default:
             return nil
         }

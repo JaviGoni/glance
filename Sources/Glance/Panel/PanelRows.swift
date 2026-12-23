@@ -17,7 +17,7 @@ struct ProviderBlock: View {
     }
 }
 
-/// One account: name, plan and last update; then (unless the panel is compact) email, model, one
+/// One account: name, plan and last update; then (unless the panel is compact) model, one
 /// line per limit with its forecast, the 7-day chart, reset credits and notes; and any problem.
 struct AccountRow: View {
     @Environment(UsageStore.self) private var store
@@ -48,9 +48,6 @@ struct AccountRow: View {
                         Text(updated, format: .relative(presentation: .named))
                             .font(.system(size: style.detailSize)).foregroundStyle(.tertiary)
                     }
-                }
-                if !compact, !account.alias.isEmpty, let email = snapshot?.email {
-                    Text(email).font(.system(size: style.detailSize)).foregroundStyle(.secondary)
                 }
                 if !compact, let model = snapshot?.model {
                     Label(model, systemImage: "cpu").font(.system(size: style.detailSize)).foregroundStyle(.secondary)

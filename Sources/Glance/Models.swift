@@ -39,7 +39,6 @@ struct AccountConfig: Codable, Identifiable, Hashable, Sendable {
     var id = UUID()
     var provider: Provider
     var path: String
-    var alias: String = ""
     var enabled: Bool = true
     /// Shown in the panel but never notifies.
     var muted: Bool = false
@@ -55,7 +54,6 @@ struct AccountConfig: Codable, Identifiable, Hashable, Sendable {
         id = try c.decode(UUID.self, forKey: .id)
         provider = try c.decode(Provider.self, forKey: .provider)
         path = try c.decode(String.self, forKey: .path)
-        alias = try c.decodeIfPresent(String.self, forKey: .alias) ?? ""
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
     }
@@ -100,7 +98,7 @@ struct UsageWindow: Hashable, Sendable {
         if notStarted { return tr("sin usar", "unused") }
         guard let resetsAt else { return "" }
         let time = Self.formatReset(resetsAt)
-        let left = Self.countdownFormatter.string(from: max(resetsAt.timeIntervalSinceNow, 60)) ?? ""
+        let left = Self.durationFormatter.string(from: max(resetsAt.timeIntervalSinceNow, 60)) ?? ""
         switch AppSettings.shared.resetDisplay {
         case .time: return time
         case .countdown: return tr("en \(left)", "in \(left)")
@@ -108,8 +106,8 @@ struct UsageWindow: Hashable, Sendable {
         }
     }
 
-    /// "2 h 10 min", "3 d 4 h".
-    private static let countdownFormatter: DateComponentsFormatter = {
+    /// "40 min", "2 h 10 min", "3 d 4 h".
+    static let durationFormatter: DateComponentsFormatter = {
         let f = DateComponentsFormatter()
         var calendar = Calendar.current
         calendar.locale = L10n.locale

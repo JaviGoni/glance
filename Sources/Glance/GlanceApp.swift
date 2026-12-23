@@ -89,9 +89,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeAnimationSetting()
         observeWorkFolders()
 
-        NotificationCenter.default.addObserver(forName: WelcomeView.showRequest, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.showWelcome() }
-        }
         NotificationCenter.default.addObserver(forName: Notifier.openPanelRequest, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.panel.isVisible, let button = self.statusItem.button else { return }
