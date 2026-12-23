@@ -188,6 +188,8 @@ struct AccountSnapshot: Sendable {
     var usableResetCredits: Int?
     /// When the usage numbers were produced (API call time, or log timestamp for offline data).
     var updatedAt: Date?
+    /// The numbers come from the CLI's logs, not from the API: they can be hours old or incomplete.
+    var isFromLog = false
     /// Non-fatal info, e.g. "datos del último log".
     var note: String?
     /// Why the usage couldn't be read this time, if it couldn't.
@@ -196,6 +198,24 @@ struct AccountSnapshot: Sendable {
     var sessionEndsAt: Date?
     /// When Glance will try this account again after a passing problem.
     var retryAt: Date?
+
+    /// Whether these numbers should replace the ones on screen: not when the round brought none, nor
+    /// when it could only find older ones in the logs.
+    func isNewer(than previous: AccountSnapshot?) -> Bool {
+        guard let previous, !previous.windows.isEmpty else { return true }
+        if windows.isEmpty { return false }
+        guard isFromLog else { return true }
+        return (updatedAt ?? .distantPast) > (previous.updatedAt ?? .distantPast)
+    }
+
+    /// The numbers already on screen with what this round did find out.
+    func keepingNumbers(of previous: AccountSnapshot) -> AccountSnapshot {
+        var merged = previous
+        merged.problem = problem
+        merged.retryAt = retryAt
+        merged.model = model ?? previous.model
+        return merged
+    }
 }
 
 /// Usage paid beyond the plan: Claude's extra usage this month (money) or Codex credits.

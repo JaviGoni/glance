@@ -9,8 +9,8 @@ enum AccountProblem: Sendable, Equatable {
     case sessionExpired
     /// The API refused the token (401/403).
     case tokenRejected
-    /// Codex's 10-day access token ran out on that date. The session is still good: Codex renews the
-    /// token by itself the next time it's used, so there's nothing to sign in to.
+    /// The access token ran out on that date and only the CLI can renew it, which it does by itself the
+    /// next time it's used: always for Codex, and for Claude when Glance couldn't give it back safely.
     case accessExpired(Date)
     /// The API is limiting requests (429); passes by itself.
     case rateLimited
@@ -22,6 +22,8 @@ enum AccountProblem: Sendable, Equatable {
     case unexpectedResponse
     /// A renewed token couldn't be saved, so the next launch may need a new sign-in.
     case tokenNotSaved
+    /// The Keychain is locked or waiting for a permission nobody gave.
+    case keychainUnavailable
     /// The usage API answers in a format Glance doesn't know: Glance needs an update.
     case apiChanged
 
@@ -33,7 +35,7 @@ enum AccountProblem: Sendable, Equatable {
         }
     }
 
-    /// Only the user can fix it, by signing in or by using Codex.
+    /// Only the user can fix it, by signing in or by using the CLI.
     var needsUser: Bool {
         if case .accessExpired = self { return true }
         return needsLogin
@@ -54,6 +56,7 @@ enum AccountProblem: Sendable, Equatable {
         case .offline: (first, longest) = (30, 300)        // 30 s, 1, 2, 4, then every 5 min
         case .rateLimited: (first, longest) = (300, 1800)  // 5, 10, 20, then every 30 min
         case .server: (first, longest) = (60, 900)         // 1, 2, 4, 8, then every 15 min
+        case .keychainUnavailable: (first, longest) = (900, 3600) // each try may show a dialog
         default: return nil
         }
         return min(first * pow(2, Double(max(failures - 1, 0))), longest)
@@ -79,13 +82,15 @@ enum AccountProblem: Sendable, Equatable {
         case .notSignedIn: return tr("sin sesión iniciada: \(signIn)", "not signed in: \(signIn)")
         case .sessionExpired: return tr("sesión caducada: \(signIn)", "session expired: \(signIn)")
         case .tokenRejected: return tr("sesión rechazada: \(signIn)", "session rejected: \(signIn)")
-        case .accessExpired: return tr("abre Codex y envía un mensaje para volver a leer tu uso",
-                                       "open Codex and send a message to read your usage again")
+        case .accessExpired: return tr("abre \(provider.title) y envía un mensaje para volver a leer tu uso",
+                                       "open \(provider.title) and send a message to read your usage again")
         case .rateLimited: return tr("la API limita las consultas", "the API is rate limiting")
         case .offline: return tr("sin conexión", "offline")
         case let .server(code): return tr("error del servidor (\(code))", "server error (\(code))")
         case .unexpectedResponse: return tr("respuesta inesperada del servidor", "unexpected response from the server")
         case .tokenNotSaved: return tr("sesión renovada, pero no se pudo guardar", "session renewed but couldn't be saved")
+        case .keychainUnavailable: return tr("el llavero de macOS no responde: desbloquéalo o permite el acceso",
+                                             "the macOS keychain isn't answering: unlock it or allow access")
         case .apiChanged: return tr("Glance necesita una actualización: la API de \(provider.title) ha cambiado",
                                     "Glance needs an update: \(provider.title)'s API has changed")
         }

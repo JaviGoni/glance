@@ -18,14 +18,35 @@ final class UsageStore {
     /// Recent readings per "<account id>|<window label>", for the pace forecast. In memory only:
     /// after a restart the forecast falls back to the window's average pace.
     @ObservationIgnored private var history: [String: [UsageSample]] = [:]
-    @ObservationIgnored let weekHistory = WeekHistory()
+    @ObservationIgnored let weekHistory: WeekHistory
+    /// Reads one account (`true` when the user asked for it); tests pass their own.
+    @ObservationIgnored private let fetch: Fetch
+    /// "Actualizar ahora" was clicked during a refresh: do another one, forced, right after.
+    @ObservationIgnored private var forceAgain = false
     @ObservationIgnored private let notifier: Notifier?
     /// Accounts waiting to be retried after a passing problem: failures in a row and when.
     @ObservationIgnored private var retries: [UUID: (failures: Int, at: Date)] = [:]
     @ObservationIgnored private var retryTask: Task<Void, Never>?
 
+    typealias Fetch = @Sendable (AccountConfig, Bool) async -> AccountSnapshot
+
+    /// For tests: these accounts only, nothing read from or saved to the user's data, no refresh loops.
+    init(accounts: [AccountConfig], weekHistory: WeekHistory, fetch: @escaping Fetch) {
+        self.accounts = accounts
+        self.weekHistory = weekHistory
+        self.fetch = fetch
+        notifier = nil
+    }
+
     init(notifier: Notifier? = nil) {
         self.notifier = notifier
+        weekHistory = WeekHistory()
+        fetch = { account, force in
+            switch account.provider {
+            case .claude: await ClaudeFetcher.fetch(account, force: force)
+            case .codex: await CodexFetcher.fetch(account)
+            }
+        }
         if let data = UserDefaults.standard.data(forKey: DefaultsKey.accounts),
            let saved = try? JSONDecoder().decode([AccountConfig].self, from: data) {
             accounts = saved
@@ -67,25 +88,32 @@ final class UsageStore {
     }
 
     /// Reads every visible account, except those still waiting out a retry delay; `force` (the
-    /// panel's "Actualizar ahora") reads them all anyway.
+    /// panel's "Actualizar ahora") reads them all anyway, after the current refresh if there's one.
     func refresh(force: Bool = false) async {
-        guard !isRefreshing else { return }
+        guard !isRefreshing else {
+            if force { forceAgain = true }
+            return
+        }
         isRefreshing = true
         defer { isRefreshing = false; lastRefresh = Date(); scheduleRetry() }
+        await readAccounts(force: force)
+        while forceAgain {
+            forceAgain = false
+            await readAccounts(force: true)
+        }
+        notifier?.sendDailySummaryIfDue(lines: dailySummaryLines())
+    }
+
+    private func readAccounts(force: Bool) async {
         let now = Date()
         let targets = accounts.filter {
             $0.enabled && !AppSettings.shared.hiddenProviders.contains($0.provider)
                 && (force || (retries[$0.id]?.at ?? .distantPast) <= now)
         }
+        let fetch = fetch
         await withTaskGroup(of: (UUID, AccountSnapshot).self) { group in
             for account in targets {
-                group.addTask {
-                    let snap = switch account.provider {
-                    case .claude: await ClaudeFetcher.fetch(account, force: force)
-                    case .codex: await CodexFetcher.fetch(account)
-                    }
-                    return (account.id, snap)
-                }
+                group.addTask { (account.id, await fetch(account, force)) }
             }
             for await (id, result) in group {
                 var snap = result
@@ -101,27 +129,24 @@ final class UsageStore {
                 } else {
                     retries[id] = nil
                 }
-                // Keep the last good numbers if this round failed.
-                if snap.windows.isEmpty, let previous = snapshots[id], !previous.windows.isEmpty {
-                    var merged = previous
-                    merged.problem = snap.problem
-                    merged.retryAt = snap.retryAt
-                    merged.model = snap.model ?? previous.model
-                    snapshots[id] = merged
-                } else {
-                    snapshots[id] = snap
-                    record(snap, for: id)
-                    if let account = targets.first(where: { $0.id == id }) {
-                        notifier?.check(account, name: displayName(account), windows: snap.windows)
-                        for window in snap.windows {
-                            notifier?.checkPace(account, name: displayName(account), window: window,
-                                                pace: pace(for: account, window: window))
-                        }
-                    }
+                // Keep the last good numbers if this round failed or only found older ones.
+                if let previous = snapshots[id], !snap.isNewer(than: previous) {
+                    snapshots[id] = snap.keepingNumbers(of: previous)
+                    continue
+                }
+                snapshots[id] = snap
+                // Numbers from the logs are only for showing: in the history they'd look like use
+                // that went down and up again, and count twice.
+                if !snap.isFromLog { record(snap, for: id) }
+                guard let account = targets.first(where: { $0.id == id }) else { continue }
+                notifier?.check(account, name: displayName(account), windows: snap.windows)
+                guard !snap.isFromLog else { continue }
+                for window in snap.windows {
+                    notifier?.checkPace(account, name: displayName(account), window: window,
+                                        pace: pace(for: account, window: window))
                 }
             }
         }
-        notifier?.sendDailySummaryIfDue(lines: dailySummaryLines())
     }
 
     /// Wakes up for the earliest pending retry.

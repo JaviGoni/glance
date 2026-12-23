@@ -17,6 +17,9 @@ enum ClaudeFetcher {
         var fileURL: URL?
         var ownURL: URL
         var root: [String: Any]
+        /// The CLI's refresh token, when it has a copy: renewing the same one signs the CLI out unless
+        /// the new one is written back.
+        var cliRefreshToken: String?
         /// Glance's copy won over the CLI's (for the log).
         var isOwnCopy = false
         var oauth: [String: Any] {
@@ -34,6 +37,10 @@ enum ClaudeFetcher {
 
     private enum RefreshError: Error {
         case noRefreshToken, rejected(Int?), saveFailed
+        /// The renewed session couldn't be given back to Claude Code, which would lose it: let it renew.
+        case leaveToCLI
+        /// The Keychain didn't answer, so what Claude Code has now is unknown.
+        case keychainUnavailable
     }
 
     /// Sessions the server refused to renew, so they aren't tried again every few minutes. A new
@@ -65,26 +72,27 @@ enum ClaudeFetcher {
         }
         snap.model = lastModel(in: dir.appendingPathComponent("projects"))
 
-        let candidates = await credentials(for: account)
+        let (candidates, keychainFailed) = await credentials(for: account)
         guard !candidates.isEmpty else {
-            snap.problem = .notSignedIn
+            snap.problem = keychainFailed ? .keychainUnavailable : .notSignedIn
             return snap
         }
         guard var creds = freshest(candidates, rejected: await RejectedSessions.shared.ids) else {
-            snap.problem = .sessionExpired // already rejected: wait for a new /login
+            // Already rejected: wait for a new /login.
+            snap.problem = keychainFailed ? .keychainUnavailable : .sessionExpired
             return snap
         }
         Support.log("claude \(account.path): using \(creds.isOwnCopy ? "glance" : "cli") credentials, expires \(Date(timeIntervalSince1970: creds.expiresAt / 1000))")
         if let sub = creds.oauth["subscriptionType"] as? String { snap.plan = Support.planName(sub) }
 
         do {
-            if creds.isExpired { try await refresh(&creds) }
+            if creds.isExpired { try await refresh(&creds, keychainFailed: keychainFailed) }
             do {
                 (snap.windows, snap.breakdown, snap.extraCredits) = try await usage(token: creds.oauth["accessToken"] as? String)
             } catch FetchError.http(401) {
                 // Revoked before its expiry date: renew once and retry.
                 Support.log("claude \(account.path): usage 401, refreshing")
-                try await refresh(&creds)
+                try await refresh(&creds, keychainFailed: keychainFailed)
                 (snap.windows, snap.breakdown, snap.extraCredits) = try await usage(token: creds.oauth["accessToken"] as? String)
             }
             snap.updatedAt = Date()
@@ -94,6 +102,8 @@ enum ClaudeFetcher {
         } catch {
             switch error {
             case RefreshError.saveFailed: snap.problem = .tokenNotSaved
+            case RefreshError.leaveToCLI: snap.problem = .accessExpired(Date(timeIntervalSince1970: creds.expiresAt / 1000))
+            case RefreshError.keychainUnavailable: snap.problem = .keychainUnavailable
             case is RefreshError: snap.problem = .sessionExpired
             default: snap.problem = AccountProblem(error)
             }
@@ -150,8 +160,14 @@ enum ClaudeFetcher {
 
     /// Exchanges the refresh token for a new pair. Refresh tokens rotate, so the new pair is always
     /// saved to Glance's own copy first; writing it back for the CLI is best effort.
-    private static func refresh(_ creds: inout StoredCredentials) async throws {
+    private static func refresh(_ creds: inout StoredCredentials, keychainFailed: Bool) async throws {
         guard let refreshToken = creds.refreshToken else { throw RefreshError.noRefreshToken }
+        if keychainFailed { throw RefreshError.keychainUnavailable }
+        // Checked before renewing: afterwards Claude Code's own copy is already useless.
+        if let service = creds.service, creds.cliRefreshToken == refreshToken, await !canWriteBack(service: service) {
+            Support.log("claude refresh left to the CLI: its Keychain item is too long to update")
+            throw RefreshError.leaveToCLI
+        }
         let body: [String: Any] = ["grant_type": "refresh_token", "refresh_token": refreshToken, "client_id": clientID]
         var response: [String: Any]?
         for url in tokenURLs {
@@ -186,7 +202,7 @@ enum ClaudeFetcher {
     }
 
     private static func save(_ creds: StoredCredentials) async throws {
-        let data = try JSONSerialization.data(withJSONObject: creds.root)
+        let data = try JSONSerialization.data(withJSONObject: ["claudeAiOauth": creds.oauth])
         do {
             try Support.writePrivate(data, to: creds.ownURL)
         } catch {
@@ -195,16 +211,42 @@ enum ClaudeFetcher {
         }
         // Keep the CLI in sync when possible; Glance no longer depends on it.
         if let service = creds.service {
-            let account = await Keychain.account(service: service) ?? NSUserName()
             do {
-                try await Keychain.write(service: service, account: account, password: String(decoding: data, as: UTF8.self))
+                guard let previous = try await Keychain.read(service: service),
+                      let password = updatedCLI(previous, with: creds.oauth) else {
+                    Support.log("claude CLI keychain write-back not needed")
+                    return
+                }
+                let account = await Keychain.account(service: service) ?? NSUserName()
+                try await Keychain.write(service: service, account: account, password: password, previous: previous)
                 Support.log("claude CLI keychain write-back ok")
             } catch {
                 Support.log("claude CLI keychain write-back failed: \(error)")
             }
-        } else if let url = creds.fileURL {
-            try? data.write(to: url, options: .atomic)
+        } else if let url = creds.fileURL, let previous = try? String(contentsOf: url, encoding: .utf8),
+                  let updated = updatedCLI(previous, with: creds.oauth) {
+            try? Support.writePrivate(Data(updated.utf8), to: url)
         }
+    }
+
+    /// Claude Code's credentials as they are now, with only the session replaced: the same item also
+    /// holds other things, such as the sign-ins of its MCP connectors. Nil when it can't be read or
+    /// the CLI already has a session that lasts longer (it renewed or signed in meanwhile).
+    static func updatedCLI(_ current: String, with oauth: [String: Any]) -> String? {
+        guard var root = (try? JSONSerialization.jsonObject(with: Data(current.utf8))) as? [String: Any],
+              let session = root["claudeAiOauth"] as? [String: Any],
+              (Support.double(session["expiresAt"]) ?? 0) < (Support.double(oauth["expiresAt"]) ?? 0) else { return nil }
+        root["claudeAiOauth"] = session.merging(oauth) { _, new in new }
+        return (try? JSONSerialization.data(withJSONObject: root, options: .withoutEscapingSlashes)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Whether a renewed session would fit in the CLI's Keychain item (with room for longer tokens).
+    private static func canWriteBack(service: String) async -> Bool {
+        guard let current = try? await Keychain.read(service: service),
+              let json = (try? JSONSerialization.jsonObject(with: Data(current.utf8))) as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: json, options: .withoutEscapingSlashes) else { return false }
+        let padded = String(decoding: data, as: UTF8.self) + String(repeating: " ", count: 200)
+        return Keychain.writeCommand(service: service, account: NSUserName(), password: padded) != nil
     }
 
     /// The copy that lasts longest, leaving out sessions the server already refused to renew.
@@ -219,13 +261,15 @@ enum ClaudeFetcher {
         if let cli = candidates.first(where: { $0.service != nil || $0.fileURL != nil }) {
             best.service = cli.service
             best.fileURL = cli.fileURL
+            best.cliRefreshToken = cli.refreshToken
         }
         return best
     }
 
     /// Every copy of the account's session: Claude Code's (Keychain item, hashed suffix for custom
-    /// config dirs, or `.credentials.json`) and Glance's private one.
-    private static func credentials(for account: AccountConfig) async -> [StoredCredentials] {
+    /// config dirs, or `.credentials.json`) and Glance's private one. `keychainFailed` tells a Keychain
+    /// that didn't answer from one without the item.
+    private static func credentials(for account: AccountConfig) async -> (found: [StoredCredentials], keychainFailed: Bool) {
         let ownURL = Support.privateFile("claude-\(Support.sha256Prefix(account.url.path, length: 12)).json")
         var candidates: [StoredCredentials] = []
 
@@ -238,9 +282,17 @@ enum ClaudeFetcher {
             services = ["Claude Code-credentials-\(Support.sha256Prefix(path))",
                         "Claude Code-credentials-\(Support.sha256Prefix(path + "/"))"]
         }
-        var foundCLI = false
+        var foundCLI = false, keychainFailed = false
         for service in services {
-            if let raw = await Keychain.read(service: service),
+            let secret: String?
+            do {
+                secret = try await Keychain.read(service: service)
+            } catch {
+                Support.log("claude \(account.path): keychain read failed: \(error)")
+                keychainFailed = true
+                break
+            }
+            if let raw = secret,
                let json = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
                json["claudeAiOauth"] is [String: Any] {
                 candidates.append(StoredCredentials(service: service, ownURL: ownURL, root: json))
@@ -251,9 +303,10 @@ enum ClaudeFetcher {
         let file = account.url.appendingPathComponent(".credentials.json")
         if !foundCLI, let json = Support.readJSON(file), json["claudeAiOauth"] is [String: Any] {
             candidates.append(StoredCredentials(fileURL: file, ownURL: ownURL, root: json))
+            keychainFailed = false
         }
 
-        return candidates
+        return (candidates, keychainFailed)
     }
 
     private static let windowLabels: [(String, String)] = [

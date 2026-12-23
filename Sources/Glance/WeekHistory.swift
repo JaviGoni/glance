@@ -1,6 +1,6 @@
 import Foundation
 
-/// Readings of each account's weekly limit, kept on disk for 9 days, to draw the 7-day chart.
+/// Readings of each account's weekly limit, kept on disk for a month, to draw the daily charts.
 /// A day's usage is how much the weekly % rose during it; after a weekly reset the new value counts as-is.
 @MainActor
 final class WeekHistory {
@@ -30,6 +30,8 @@ final class WeekHistory {
         list.append(Sample(t: now, used: weekUsed))
         list.removeAll { now - $0.t > 31 * 86_400 } // a month, for the 30-day history in Estadísticas
         samples[key] = list
+        // Accounts that are gone stop getting readings; forget them after the same month.
+        samples = samples.filter { now - ($0.value.last?.t ?? 0) <= 31 * 86_400 }
         if let data = try? JSONEncoder().encode(samples) { try? Support.writePrivate(data, to: url) }
     }
 

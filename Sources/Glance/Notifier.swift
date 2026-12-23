@@ -36,14 +36,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             let cycle = window.resetsAt.map { String(Int(($0.timeIntervalSince1970 / 3600).rounded())) } ?? "-"
             let key = "\(account.id)|\(window.label)|\(cycle)"
             let redKey = "red|\(key)"
-            let isRed = window.remainingPercent <= Double(settings.redRemaining)
+            let due = Self.lowAlert(left: window.remainingPercent, orange: settings.lowAlerts ? settings.alertRemaining : nil,
+                                    red: settings.redAlerts ? settings.redRemaining : nil,
+                                    orangeSent: Self.wasSent(key, in: sent), redSent: Self.wasSent(redKey, in: sent))
             let left = Int(window.remainingPercent.rounded())
             let resetText = window.resetsAt.map { tr(". Se reinicia \(UsageWindow.formatReset($0)).", ". Resets \(UsageWindow.formatReset($0)).") } ?? "."
 
             // Red (once per cycle). Crossing both thresholds between two readings only sends the red one.
-            if isRed, settings.redAlerts, !sent.contains(redKey) {
-                sent.append(redKey)
-                if !sent.contains(key) { sent.append(key) }
+            if due == .critical {
+                sent += [redKey, key]
                 let content = UNMutableNotificationContent()
                 content.title = title
                 content.body = tr("Casi sin margen: te queda un \(left)% \(Self.limitName(window.label))",
@@ -52,7 +53,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 center.add(UNNotificationRequest(identifier: redKey, content: content, trigger: nil))
             }
             // Orange (once per cycle).
-            if settings.lowAlerts, !sent.contains(key) {
+            if due == .warning {
                 sent.append(key)
                 let content = UNMutableNotificationContent()
                 content.title = title
@@ -77,6 +78,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UserDefaults.standard.set(sent, forKey: DefaultsKey.notified)
     }
 
+    /// Which low-usage alert to send now, if any. `orange` and `red` are the % left that trigger each
+    /// one, nil when it's switched off.
+    nonisolated static func lowAlert(left: Double, orange: Int?, red: Int?, orangeSent: Bool, redSent: Bool) -> UsageLevel? {
+        if let red, left <= Double(red), !redSent { return .critical }
+        if let orange, left <= Double(orange), !orangeSent { return .warning }
+        return nil
+    }
+
+    /// Whether this cycle's alert already went out. Keys end in the reset time rounded to the hour, and
+    /// one that falls near the half hour can round either way between readings, so its neighbours count.
+    nonisolated static func wasSent(_ key: String, in sent: [String]) -> Bool {
+        guard let bar = key.lastIndex(of: "|"), let hour = Int(key[key.index(after: bar)...]) else { return sent.contains(key) }
+        return (hour - 1...hour + 1).contains { sent.contains(key[...bar] + String($0)) }
+    }
 
     /// Morning summary, once a day from the chosen hour and for 3 hours after it (if the Mac was
     /// asleep at that time); later than that the day is skipped.
@@ -117,8 +132,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = problem.needsLogin
             ? tr("Glance ha perdido la sesión y no puede leer tu uso. Abre \(command) en la terminal e inicia sesión.",
                  "Glance lost the session and can't read your usage. Open \(command) in the terminal and sign in.")
-            : tr("Hace días que no usas Codex y Glance no puede leer tu uso. Abre Codex y envía un mensaje para recuperarlo.",
-                 "You haven't used Codex for days and Glance can't read your usage. Open Codex and send a message to get it back.")
+            : tr("Hace días que no usas \(account.provider.title) y Glance no puede leer tu uso. Abre \(account.provider.title) y envía un mensaje para recuperarlo.",
+                 "You haven't used \(account.provider.title) for days and Glance can't read your usage. Open \(account.provider.title) and send a message to get it back.")
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "broken|\(key)", content: content, trigger: nil))
     }

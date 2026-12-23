@@ -45,6 +45,7 @@ enum CodexFetcher {
         if let logged = loggedWindows(lines) {
             snap.windows = logged.windows
             snap.updatedAt = logged.date
+            snap.isFromLog = true
             snap.note = tr("datos del último log", "data from the last log")
             // Old numbers are fine to show; only what the user has to fix is still worth telling.
             if snap.problem?.needsUser != true { snap.problem = nil }
