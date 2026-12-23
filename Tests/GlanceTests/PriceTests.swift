@@ -38,4 +38,48 @@ struct PriceTests {
         #expect(message.cacheWrite == 30)
         #expect(message.cacheWrite1h == 20)
     }
+
+    /// Haiku 5.5: over 100 000 prompt tokens, cache included, the whole request costs five times more.
+    @Test func haikuLongPrompts() throws {
+        #expect(!ClaudePrices.isLongPrompt(model: "claude-haiku-5-5", prompt: 100_000))
+        #expect(ClaudePrices.isLongPrompt(model: "claude-haiku-5-5", prompt: 100_001))
+        #expect(!ClaudePrices.isLongPrompt(model: "claude-opus-5-6", prompt: 900_000))
+
+        let million = 1_000_000.0
+        var tokens = ModelTokens(model: "claude-haiku-5-5")
+        tokens.add(HourTokens(provider: .claude, hour: 0, model: "claude-haiku-5-5", input: million, output: million))
+        #expect(abs(try #require(tokens.estimatedCost) - 0.60) < 1e-9)
+        tokens.add(HourTokens(provider: .claude, hour: 0, model: "claude-haiku-5-5", input: million, output: million,
+                              cacheWrite: 2 * million, cacheRead: million, cacheWrite1h: million, longPrompt: true))
+        // Listed: 0.50 input + 2.50 output + 0.625 and 1 cache writes + 0.05 cache read.
+        #expect(abs(try #require(tokens.estimatedCost) - (0.60 + 4.675)) < 1e-9)
+        #expect(tokens.input == 2 * million)
+    }
+
+    /// Two requests in the same hour, one on each side of the limit; and an index saved by an
+    /// earlier Glance reads that log again.
+    @Test func indexKeepsLongPromptsApart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("glance-tests-\(UUID().uuidString)")
+        let file = root.appendingPathComponent("projects/demo/s.jsonl")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let line = { (id: String, cached: Int) in
+            #"{"timestamp":"2026-12-23T10:00:00.000Z","message":{"role":"assistant","id":"\#(id)","model":"claude-haiku-5-5","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":\#(cached)}}}"# + "\n"
+        }
+        try (line("a", 50_000) + line("b", 150_000)).write(to: file, atomically: true, encoding: .utf8)
+        let store = root.appendingPathComponent("index.json")
+        let all = Date(timeIntervalSince1970: 0)
+        let index = LogIndex(storeURL: store)
+        await index.update([(.claude, root)])
+        let hours = await index.hourTokens(in: [root], since: all).sorted { $0.cacheRead < $1.cacheRead }
+        #expect(hours.map(\.cacheRead) == [50_000, 150_000])
+        #expect(hours.map(\.longPrompt) == [nil, true])
+
+        let old = try String(contentsOf: store, encoding: .utf8).replacingOccurrences(of: "\"version\":4", with: "\"version\":3")
+        try old.write(to: store, atomically: true, encoding: .utf8)
+        let reopened = LogIndex(storeURL: store)
+        #expect(await reopened.hourTokens(in: [root], since: all).isEmpty)
+        await reopened.update([(.claude, root)])
+        #expect(await reopened.hourTokens(in: [root], since: all).count == 2)
+    }
 }

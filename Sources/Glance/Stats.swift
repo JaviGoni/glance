@@ -9,6 +9,8 @@ struct ModelTokens: Sendable {
     var cacheWrite: Double = 0
     var cacheWrite1h: Double = 0
     var cacheRead: Double = 0
+    /// What requests with a long prompt cost on top of the usual price (Haiku 5.5).
+    private(set) var longPromptSurcharge: Double = 0
 
     var total: Double { input + output + cacheWrite + cacheRead }
 
@@ -16,7 +18,20 @@ struct ModelTokens: Sendable {
     var estimatedCost: Double? {
         guard let p = ClaudePrices.forModel(model) else { return nil }
         let writes = (cacheWrite - cacheWrite1h) * 1.25 + cacheWrite1h * 2
-        return (input * p.input + writes * p.input + cacheRead * p.cacheRead + output * p.output) / 1_000_000
+        return (input * p.input + writes * p.input + cacheRead * p.cacheRead + output * p.output) / 1_000_000 + longPromptSurcharge
+    }
+
+    mutating func add(_ hour: HourTokens) {
+        input += hour.input
+        output += hour.output
+        cacheWrite += hour.cacheWrite
+        cacheWrite1h += hour.cacheWrite1h
+        cacheRead += hour.cacheRead
+        if hour.longPrompt == true {
+            let usual = ModelTokens(model: model, input: hour.input, output: hour.output, cacheWrite: hour.cacheWrite,
+                                    cacheWrite1h: hour.cacheWrite1h, cacheRead: hour.cacheRead).estimatedCost ?? 0
+            longPromptSurcharge += usual * (ClaudePrices.longPromptMultiplier - 1)
+        }
     }
 }
 
@@ -32,7 +47,7 @@ struct ActiveSession: Sendable, Identifiable {
 
 /// Anthropic API list prices per million tokens, checked 2026-12-23 against
 /// platform.claude.com/docs/en/about-claude/pricing. Cache writes cost 1.25× input (5 minutes) or
-/// 2× (1 hour). Haiku 5.5 uses its price for prompts up to 100 000 tokens. OpenAI models have no entry: Codex shows tokens only.
+/// 2× (1 hour). Haiku 5.5 costs more for long prompts (`isLongPrompt`). OpenAI models have no entry: Codex shows tokens only.
 enum ClaudePrices {
     struct Price { let input, output, cacheRead: Double }
 
@@ -60,6 +75,16 @@ enum ClaudePrices {
         ("claude-haiku-4-5", Price(input: 1, output: 5, cacheRead: 0.1)),
     ]
 
+    /// Every price of a Haiku 5.5 request, output and cache included, is five times higher when its
+    /// prompt is over 100 000 tokens. The table has the lower ones.
+    static let longPromptMultiplier = 5.0
+    static let longPromptModel = "claude-haiku-5-5"
+
+    /// `prompt`: all the input tokens of one request, cache reads and writes included.
+    static func isLongPrompt(model: String, prompt: Double) -> Bool {
+        model.hasPrefix(longPromptModel) && prompt > 100_000
+    }
+
     static func forModel(_ model: String) -> Price? {
         // The version must end there: "claude-fable-5-20260401" is Fable 5, not 5.2.
         table.first { model.hasPrefix($0.prefix) && model.dropFirst($0.prefix.count).first?.isNumber != true }?.price
@@ -76,11 +101,7 @@ enum Stats {
         var byModel: [String: ModelTokens] = [:]
         for hour in await index.hourTokens(in: claudeDirs + codexDirs, since: since) {
             var entry = byModel[hour.model] ?? ModelTokens(model: hour.model)
-            entry.input += hour.input
-            entry.output += hour.output
-            entry.cacheWrite += hour.cacheWrite
-            entry.cacheWrite1h += hour.cacheWrite1h
-            entry.cacheRead += hour.cacheRead
+            entry.add(hour)
             byModel[hour.model] = entry
         }
         return byModel.values.sorted { $0.total > $1.total }

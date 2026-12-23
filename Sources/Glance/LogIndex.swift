@@ -15,6 +15,9 @@ struct ClaudeMessage: Sendable, Equatable, Codable {
     var input: Double, output: Double, cacheWrite: Double, cacheRead: Double
     /// Part of `cacheWrite` kept for an hour instead of 5 minutes.
     var cacheWrite1h: Double = 0
+
+    /// Everything sent to the model in this request.
+    var prompt: Double { input + cacheWrite + cacheRead }
 }
 
 struct CodexTokens: Sendable, Equatable, Codable {
@@ -95,6 +98,9 @@ struct HourTokens: Sendable, Equatable, Codable {
     var input: Double = 0, output: Double = 0, cacheWrite: Double = 0, cacheRead: Double = 0
     /// Part of `cacheWrite` kept for an hour instead of 5 minutes.
     var cacheWrite1h: Double = 0
+    /// True for the requests priced as long prompts, kept apart from the rest of the hour. Optional
+    /// so indexes saved before it existed still load.
+    var longPrompt: Bool?
 
     static func start(of t: Double) -> Double { (t / 3600).rounded(.down) * 3600 }
 }
@@ -120,7 +126,7 @@ actor LogIndex {
     private struct FileState: Codable {
         var info: FileInfo
         var offset: UInt64 = 0
-        /// "<hour>|<model>" → totals.
+        /// "<hour>|<model>" → totals, with "|long" at the end for long prompts.
         var hours: [String: HourTokens] = [:]
         /// Codex weekly % readings, one per change.
         var weekly: [WeeklyReading] = []
@@ -128,8 +134,8 @@ actor LogIndex {
         var lastMessageID: String?
 
         mutating func add(_ tokens: HourTokens) {
-            let key = "\(Int(tokens.hour))|\(tokens.model)"
-            var total = hours[key] ?? HourTokens(provider: tokens.provider, hour: tokens.hour, model: tokens.model)
+            let key = "\(Int(tokens.hour))|\(tokens.model)" + (tokens.longPrompt == true ? "|long" : "")
+            var total = hours[key] ?? HourTokens(provider: tokens.provider, hour: tokens.hour, model: tokens.model, longPrompt: tokens.longPrompt)
             total.input += tokens.input
             total.output += tokens.output
             total.cacheWrite += tokens.cacheWrite
@@ -147,7 +153,7 @@ actor LogIndex {
     private var files: [String: FileState]
     static let horizon: TimeInterval = 31 * 86_400
     /// Bump when what's stored per file changes, so an old index is rebuilt instead of misread.
-    private static let formatVersion = 3
+    private static let formatVersion = 4
     private let storeURL: URL
 
     private struct Stored: Codable {
@@ -157,9 +163,12 @@ actor LogIndex {
 
     init(storeURL: URL = Support.privateFile("log-index.json")) {
         self.storeURL = storeURL
-        if let data = try? Data(contentsOf: storeURL), let stored = try? JSONDecoder().decode(Stored.self, from: data),
-           stored.version == Self.formatVersion {
+        let stored = (try? Data(contentsOf: storeURL)).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
+        if let stored, stored.version == Self.formatVersion {
             files = stored.files
+        } else if let stored, stored.version == 3 {
+            // Version 3 didn't tell long prompts apart: only logs with that model are read again.
+            files = stored.files.filter { !$0.value.hours.values.contains { $0.model.hasPrefix(ClaudePrices.longPromptModel) } }
         } else {
             files = [:]
         }
@@ -251,7 +260,8 @@ actor LogIndex {
                     state.add(HourTokens(provider: .claude, hour: HourTokens.start(of: message.t), model: message.model,
                                          input: message.input, output: message.output,
                                          cacheWrite: message.cacheWrite, cacheRead: message.cacheRead,
-                                         cacheWrite1h: message.cacheWrite1h))
+                                         cacheWrite1h: message.cacheWrite1h,
+                                         longPrompt: ClaudePrices.isLongPrompt(model: message.model, prompt: message.prompt) ? true : nil))
                 }
             case .codex:
                 let parsed = LogParser.codex(line, model: &model)
