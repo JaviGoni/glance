@@ -115,6 +115,8 @@ final class AppSettings {
     var resetAlerts: Bool { didSet { save() } }
     /// Notify when, at the current pace, a window runs out before it resets.
     var paceAlerts: Bool { didSet { save() } }
+    /// Notify when a new version of Glance is published.
+    var updateAlerts: Bool { didSet { save() } }
     var menuBarMode: MenuBarMode { didSet { save() } }
     var shortcut: PanelShortcut { didSet { save() } }
     /// Liquid Glass panel on macOS 27+; off falls back to the classic panel.
@@ -155,6 +157,7 @@ final class AppSettings {
         hiddenProviders = Set((d.stringArray(forKey: DefaultsKey.hiddenProviders) ?? []).compactMap(Provider.init(rawValue:)))
         resetAlerts = d.object(forKey: DefaultsKey.resetAlerts) as? Bool ?? true
         paceAlerts = d.object(forKey: DefaultsKey.paceAlerts) as? Bool ?? true
+        updateAlerts = d.object(forKey: DefaultsKey.updateAlerts) as? Bool ?? true
         menuBarMode = MenuBarMode(rawValue: d.string(forKey: DefaultsKey.menuBarMode) ?? "") ?? .both
         shortcut = PanelShortcut(rawValue: d.string(forKey: DefaultsKey.shortcut) ?? "") ?? .none
         useLiquidGlass = d.object(forKey: DefaultsKey.useLiquidGlass) as? Bool ?? true
@@ -180,6 +183,7 @@ final class AppSettings {
         d.set(historyDays, forKey: DefaultsKey.historyDays)
         d.set(resetAlerts, forKey: DefaultsKey.resetAlerts)
         d.set(paceAlerts, forKey: DefaultsKey.paceAlerts)
+        d.set(updateAlerts, forKey: DefaultsKey.updateAlerts)
         d.set(menuBarMode.rawValue, forKey: DefaultsKey.menuBarMode)
         d.set(shortcut.rawValue, forKey: DefaultsKey.shortcut)
         d.set(useLiquidGlass, forKey: DefaultsKey.useLiquidGlass)

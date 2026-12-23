@@ -40,6 +40,43 @@ struct GeneralPane: View {
                         }
                 }
             }
+
+            UpdateSection()
+        }
+    }
+}
+
+/// Current version and the button to look for a new one or install it.
+private struct UpdateSection: View {
+    var body: some View {
+        let updater = Updater.shared
+        SettingsSection(title: tr("Actualizaciones", "Updates"),
+                        footer: tr("Se comprueba una vez al día. También puedes [descargarla de GitHub](\(UpdateRelease.pageURL.absoluteString)).",
+                                   "Checked once a day. You can also [download it from GitHub](\(UpdateRelease.pageURL.absoluteString)).")) {
+            SettingsRow(title: updater.available.map { tr("\($0.title(currentVersion: appShortVersion)) disponible",
+                                                          "\($0.title(currentVersion: appShortVersion)) available") } ?? appVersionText,
+                        detail: detail(updater), symbol: "arrow.down.circle", color: .blue) {
+                if updater.isBusy {
+                    ProgressView().controlSize(.small)
+                } else if updater.available != nil {
+                    Button(tr("Instalar", "Install")) { Task { await updater.install() } }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button(tr("Buscar", "Check")) { Task { await updater.check() } }
+                }
+            }
+        }
+    }
+
+    private func detail(_ updater: Updater) -> String {
+        switch updater.phase {
+        case .checking: return tr("Buscando…", "Checking…")
+        case .installing: return tr("Descargando e instalando. Glance se reabrirá sola.", "Downloading and installing. Glance will reopen by itself.")
+        case let .failed(message): return message
+        case .idle:
+            if updater.available != nil { return tr("Glance se cerrará y se reabrirá actualizada.", "Glance will quit and reopen, updated.") }
+            return updater.lastCheck == nil ? tr("Todavía no se ha comprobado.", "Not checked yet.")
+                                            : tr("Tienes la última versión.", "You have the latest version.")
         }
     }
 }

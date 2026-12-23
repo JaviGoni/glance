@@ -9,6 +9,7 @@ struct MenuActions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            UpdateButton(style: style)
             MenuButton(title: tr("Actualizar ahora", "Refresh now"), symbol: "arrow.clockwise", shortcut: "R", style: style) {
                 Task { await store.refresh(force: true) }
             }
@@ -22,16 +23,48 @@ struct MenuActions: View {
     }
 }
 
+/// Only while there's a new version: installs it, showing progress or what went wrong.
+private struct UpdateButton: View {
+    let style: PanelStyle
+
+    var body: some View {
+        let updater = Updater.shared
+        if let release = updater.available {
+            let name = release.title(currentVersion: appShortVersion)
+            if updater.phase == .installing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).frame(width: MenuButton.iconWidth)
+                    Text(tr("Instalando \(name)…", "Installing \(name)…"))
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+            } else {
+                MenuButton(title: tr("Instalar \(name)", "Install \(name)"), symbol: "arrow.down.circle.fill", style: style) {
+                    Task { await updater.install() }
+                }
+                .fontWeight(.semibold)
+                if case let .failed(message) = updater.phase {
+                    Text(message)
+                        .font(.system(size: style.detailSize)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, MenuButton.iconWidth + 14)
+                        .padding(.bottom, 4)
+                }
+            }
+        }
+    }
+}
+
 private struct MenuButton: View {
     let title: String
     let symbol: String
-    let shortcut: String
+    var shortcut: String? = nil
     let style: PanelStyle
     let action: () -> Void
     @State private var hovering = false
 
     /// Same icon column width for every row, so the texts line up.
-    private static let iconWidth: CGFloat = 18
+    static let iconWidth: CGFloat = 18
 
     var body: some View {
         Button(action: action) {
@@ -39,7 +72,7 @@ private struct MenuButton: View {
                 Image(systemName: symbol).frame(width: Self.iconWidth)
                 Text(title)
                 Spacer()
-                Text("⌘\(shortcut)").foregroundStyle(.tertiary)
+                if let shortcut { Text("⌘\(shortcut)").foregroundStyle(.tertiary) }
             }
             .padding(.vertical, 4)
             .padding(.horizontal, 6)

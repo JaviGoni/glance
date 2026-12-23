@@ -37,6 +37,7 @@ enum DefaultsKey {
     static let showWeekHistory = "showWeekHistory"
     static let statsModules = "statsModules"
     static let statsModulesVersion = "statsModulesVersion"
+    static let updateAlerts = "updateAlerts"
     static let useLiquidGlass = "useLiquidGlass"
 
     // App state
@@ -48,5 +49,6 @@ enum DefaultsKey {
     static let paceSent = "paceSent.v1"
     static let removedFolders = "removedFolders.v1"
     static let sessionEndSent = "sessionEndSent.v1"
+    static let updateNotified = "updateNotified.v1"
     static let welcomeShown = "welcomeShown"
 }

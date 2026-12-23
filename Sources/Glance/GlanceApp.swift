@@ -13,6 +13,17 @@ enum Entry {
             DebugDump.run()
             return
         }
+        // `--update` with GLANCE_UPDATE_FEED: checks, installs and relaunches without any clicks.
+        if CommandLine.arguments.contains("--update") {
+            Task { @MainActor in
+                await Updater.shared.check()
+                await Updater.shared.install()
+                Support.log("update: --update ended without installing (\(Updater.shared.phase))")
+                exit(1)
+            }
+            NSApplication.shared.run()
+            return
+        }
         #endif
         MainActor.assumeIsolated {
             let app = NSApplication.shared
@@ -29,7 +40,8 @@ enum Entry {
 /// `MenuBarExtra` because the latter always draws an opaque material that hides Liquid Glass.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let store = UsageStore(notifier: Notifier())
+    private let notifier = Notifier()
+    private lazy var store = UsageStore(notifier: notifier)
     private lazy var systemEvents = SystemEvents(store: store)
     private let settings = AppSettings.shared
     private let hotKey = GlobalHotKey()
@@ -67,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeShortcut()
 
         systemEvents.start()
+        Updater.shared.onNewVersion = { [weak self] in self?.notifier.notifyUpdate($0) }
+        Updater.shared.start()
         workMonitor.onChange = { [weak self] _ in self?.updateSpin() }
         observeAnimationSetting()
         observeWorkFolders()

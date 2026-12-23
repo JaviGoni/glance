@@ -47,6 +47,10 @@ struct NotificationsPane: View {
                             symbol: "bolt.horizontal.circle", color: .red) {
                     Toggle("", isOn: $settings.connectionAlerts).labelsHidden()
                 }
+                SettingsRow(title: tr("Cuando haya una nueva versión de Glance", "When there's a new version of Glance"),
+                            symbol: "arrow.down.circle", color: .blue) {
+                    Toggle("", isOn: $settings.updateAlerts).labelsHidden()
+                }
                 SettingsRow(title: tr("Resumen diario", "Daily summary"),
                             detail: tr("\"Hoy empiezas con un 64 % de la semana; ayer gastaste un 12 %\".",
                                        "\"You start today with 64 % of the week; yesterday you used 12 %\"."),

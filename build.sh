@@ -25,6 +25,8 @@ APP=build/Glance.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Glance "$APP/Contents/MacOS/Glance"
+# Debug symbols carry the paths of the Mac that built it (user name included).
+strip -S "$APP/Contents/MacOS/Glance"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

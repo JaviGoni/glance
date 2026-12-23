@@ -29,9 +29,19 @@ The app is signed ad hoc, not notarized. If you send it to someone else, macOS w
 xattr -dr com.apple.quarantine /Applications/Glance.app
 ```
 
+## Updates
+
+Glance checks this repository's latest release when it opens and once a day. If there is a newer build, it sends a notification and shows an install button in the panel; it never installs by itself. Before replacing the app it checks the SHA-256 published by GitHub, the bundle, its build number and its code signature. Updates are not signed with a developer key, so they are as trustworthy as this GitHub account.
+
+To publish one:
+
+1. Raise `BUILD_NUMBER` and commit.
+2. Run `./release.sh`, which tests, builds and creates `build/Glance-<version>-<build>.zip`.
+3. Create a [release](https://github.com/JaviGoni/glance/releases/new) with that zip attached, without renaming it, and marked as the latest one.
+
 ## What it reads and where it goes
 
-Glance has no server, analytics or telemetry. It talks only to Anthropic and OpenAI, with the sessions you already have on your Mac.
+Glance has no server, analytics or telemetry. It talks to Anthropic and OpenAI, with the sessions you already have on your Mac, and asks GitHub once a day whether there is a new version, without sending anything about you.
 
 - **Claude:** reads Claude Code's session from the Keychain or `.credentials.json`. When it expires, Glance renews it, updates Claude Code's copy and keeps its own in `~/Library/Application Support/Glance`, readable only by your user.
 - **Codex:** reads the session in `auth.json` and never changes it.

@@ -141,6 +141,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sessionEnd|\(key)", content: content, trigger: nil))
     }
 
+    /// Once per published build. Clicking it opens the panel, where the install button is.
+    func notifyUpdate(_ release: UpdateRelease) {
+        guard settings.updateAlerts, UserDefaults.standard.integer(forKey: DefaultsKey.updateNotified) < release.build else { return }
+        UserDefaults.standard.set(release.build, forKey: DefaultsKey.updateNotified)
+        let content = UNMutableNotificationContent()
+        content.title = tr("Hay una nueva versión de Glance", "There's a new version of Glance")
+        content.body = tr("Pulsa aquí para instalar \(release.title(currentVersion: appShortVersion)).",
+                          "Click here to install \(release.title(currentVersion: appShortVersion)).")
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "update", content: content, trigger: nil))
+    }
+
     /// `lastWarned` is the end date of the session already warned about; the same session can
     /// report it with slight differences.
     nonisolated static func shouldWarn(endsAt: Date, lastWarned: Date?, now: Date) -> Bool {
