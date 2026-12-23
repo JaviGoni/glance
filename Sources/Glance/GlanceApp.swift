@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -79,6 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeShortcut()
 
         systemEvents.start()
+        // Asking is what makes macOS point "open at login" to this copy of the app. Without it, after
+        // moving Glance or opening another copy, the next login would look for it in the old place.
+        Task.detached { _ = SMAppService.mainApp.status }
         Updater.shared.onNewVersion = { [weak self] in self?.notifier.notifyUpdate($0) }
         Updater.shared.start()
         workMonitor.onChange = { [weak self] _ in self?.updateSpin() }
