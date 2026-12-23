@@ -59,6 +59,10 @@ Glance has no server, analytics or telemetry. It talks to Anthropic and OpenAI, 
 
 The usage endpoints are not public APIs, so they can change without notice and break Glance until it's updated.
 
+## Feedback
+
+[Report a problem](https://github.com/JaviGoni/glance/issues/new?template=bug.yml) or [suggest an idea](https://github.com/JaviGoni/glance/issues/new?template=idea.yml), here or from Settings → About. Issues are public, so leave out tokens, emails and anything from your company.
+
 ## Disclaimer
 
 Glance is an unofficial project, not affiliated with or endorsed by Anthropic or OpenAI. Claude, Codex and their logos are trademarks of their respective owners and are not covered by this project's license.

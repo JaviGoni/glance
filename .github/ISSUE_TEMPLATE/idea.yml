@@ -1,0 +1,20 @@
+name: Suggest an idea
+description: Something you'd like Glance to do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Spanish. **This is public:** don't include emails or anything from your company.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What you want to do and when it would help you.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Glance version
+      placeholder: 0.5 (43)

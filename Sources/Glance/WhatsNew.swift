@@ -40,6 +40,10 @@ enum Changelog {
                      title: tr("Progreso al actualizar", "Update progress"),
                      detail: tr("Una barra muestra cómo va la descarga de cada nueva versión.",
                                 "A bar shows how each new version's download is going.")),
+                Item(symbol: "bubble.left.and.text.bubble.right", color: .orange,
+                     title: tr("Tus comentarios", "Your feedback"),
+                     detail: tr("Informa de un problema o propón una idea desde Acerca de.",
+                                "Report a problem or suggest an idea from About.")),
             ]),
         ]
     }
