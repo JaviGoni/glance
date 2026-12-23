@@ -44,6 +44,10 @@ enum Changelog {
                      title: tr("Tus comentarios", "Your feedback"),
                      detail: tr("Informa de un problema o propón una idea desde Acerca de.",
                                 "Report a problem or suggest an idea from About.")),
+                Item(symbol: "dollarsign.circle", color: .green,
+                     title: tr("Precios al día", "Up-to-date prices"),
+                     detail: tr("El coste estimado usa los precios más recientes sin tener que actualizar Glance.",
+                                "Estimated costs use the latest prices without having to update Glance.")),
             ]),
         ]
     }

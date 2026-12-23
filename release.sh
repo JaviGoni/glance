@@ -25,5 +25,5 @@ ditto -c -k --keepParent "$APP" "$ZIP"
 echo
 echo "Ready: $ZIP"
 echo "1. Open https://github.com/JaviGoni/glance/releases/new"
-echo "2. New tag: v$VERSION-$BUILD"
+echo "2. New tag: $VERSION"
 echo "3. Attach the zip without renaming it, and publish as the latest release."

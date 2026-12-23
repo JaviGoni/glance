@@ -23,7 +23,20 @@ Native macOS menu bar app that shows what's left of your Claude Code and Codex 5
 
 - macOS 15 or later
 - Claude Code and/or Codex, already signed in
-- Xcode with Swift 6, to build it
+- To install the download: a Mac with Apple silicon
+- To build it: Xcode with Swift 6
+
+## Install
+
+1. Download the zip from the [latest release](https://github.com/JaviGoni/glance/releases/latest) and unzip it.
+2. Move Glance to your Applications folder, replacing the old one if you have it.
+3. Glance is signed ad hoc, not notarized, so macOS blocks it until you run this in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Glance.app
+```
+
+From then on, Glance [updates itself](#updates) when you ask it to.
 
 ## Build
 
@@ -33,21 +46,15 @@ Native macOS menu bar app that shows what's left of your Claude Code and Codex 5
 
 This runs the tests and creates `build/Glance.app`. Move it to your Applications folder and open it.
 
-The app is signed ad hoc, not notarized. If you send it to someone else, macOS will block it until they run:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/Glance.app
-```
-
 ## Updates
 
 Glance checks this repository's latest release when it opens and once a day. If there is a newer build, it sends a notification and shows an install button in the panel; it never installs by itself. Before replacing the app it checks the SHA-256 published by GitHub, the bundle, its build number and its code signature. Updates are not signed with a developer key, so they are as trustworthy as this GitHub account.
 
 To publish one:
 
-1. Raise `BUILD_NUMBER` and commit.
+1. Set the version in `build.sh`, raise `BUILD_NUMBER`, add what's new to `WhatsNew.swift`, commit and push.
 2. Run `./release.sh`, which tests, builds and creates `build/Glance-<version>-<build>.zip`.
-3. Create a [release](https://github.com/JaviGoni/glance/releases/new) with that zip attached, without renaming it, and marked as the latest one.
+3. Create a draft [release](https://github.com/JaviGoni/glance/releases/new) tagged `<version>`, attach that zip without renaming it, and publish it as the latest one. Without the zip, Glance doesn't announce it.
 
 ## What it reads and where it goes
 
