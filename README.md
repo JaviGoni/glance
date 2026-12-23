@@ -51,7 +51,7 @@ To publish one:
 
 ## What it reads and where it goes
 
-Glance has no server, analytics or telemetry. It talks to Anthropic and OpenAI, with the sessions you already have on your Mac, and asks GitHub once a day whether there is a new version, without sending anything about you.
+Glance has no server, analytics or telemetry. It talks to Anthropic and OpenAI, with the sessions you already have on your Mac, and asks GitHub once a day for new versions and [model prices](data/prices.json), without sending anything about you.
 
 - **Claude:** reads Claude Code's session from the Keychain or `.credentials.json`. When it expires, Glance renews it, updates Claude Code's copy and keeps its own in `~/Library/Application Support/Glance`, readable only by your user.
 - **Codex:** reads the session in `auth.json` and never changes it.

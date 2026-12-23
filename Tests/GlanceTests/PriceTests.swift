@@ -75,11 +75,22 @@ struct PriceTests {
         #expect(hours.map(\.cacheRead) == [50_000, 150_000])
         #expect(hours.map(\.longPrompt) == [nil, true])
 
-        let old = try String(contentsOf: store, encoding: .utf8).replacingOccurrences(of: "\"version\":4", with: "\"version\":3")
-        try old.write(to: store, atomically: true, encoding: .utf8)
+        // As saved by an earlier Glance: no limits and everything in one total.
+        var old = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store)) as? [String: Any])
+        old["version"] = 3
+        old["longPromptLimits"] = nil
+        var files = try #require(old["files"] as? [String: [String: Any]])
+        for (path, state) in files {
+            var hours = try #require(state["hours"] as? [String: [String: Any]])
+            for key in hours.keys { hours[key]?["longPrompt"] = nil }
+            files[path]?["hours"] = hours
+        }
+        old["files"] = files
+        try JSONSerialization.data(withJSONObject: old).write(to: store)
         let reopened = LogIndex(storeURL: store)
-        #expect(await reopened.hourTokens(in: [root], since: all).isEmpty)
-        await reopened.update([(.claude, root)])
         #expect(await reopened.hourTokens(in: [root], since: all).count == 2)
+        #expect(await reopened.hourTokens(in: [root], since: all).allSatisfy { $0.longPrompt == nil })
+        await reopened.update([(.claude, root)])
+        #expect(await reopened.hourTokens(in: [root], since: all).compactMap(\.longPrompt) == [true])
     }
 }

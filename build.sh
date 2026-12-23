@@ -28,6 +28,7 @@ cp .build/release/Glance "$APP/Contents/MacOS/Glance"
 # Debug symbols carry the paths of the Mac that built it (user name included).
 strip -S "$APP/Contents/MacOS/Glance"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp data/prices.json "$APP/Contents/Resources/prices.json"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -44,6 +44,7 @@ final class Updater {
                 if self.lastCheck.map({ Date().timeIntervalSince($0) >= Self.interval }) ?? true {
                     await self.check(silent: true)
                 }
+                await PriceFeed.shared.refreshIfDue()
                 try? await Task.sleep(for: .seconds(3600))
             }
         }

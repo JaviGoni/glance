@@ -151,6 +151,8 @@ actor LogIndex {
     }
 
     private var files: [String: FileState]
+    /// Limits the stored hours were split with, per model.
+    private var longPromptLimits: [String: Double] = [:]
     static let horizon: TimeInterval = 31 * 86_400
     /// Bump when what's stored per file changes, so an old index is rebuilt instead of misread.
     private static let formatVersion = 4
@@ -159,30 +161,43 @@ actor LogIndex {
     private struct Stored: Codable {
         var version: Int
         var files: [String: FileState]
+        var longPromptLimits: [String: Double]?
     }
 
     init(storeURL: URL = Support.privateFile("log-index.json")) {
         self.storeURL = storeURL
         let stored = (try? Data(contentsOf: storeURL)).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
-        if let stored, stored.version == Self.formatVersion {
+        // Version 3 only lacks the long prompts, and `applyLongPromptLimits` reads those again.
+        if let stored, stored.version == Self.formatVersion || stored.version == 3 {
             files = stored.files
-        } else if let stored, stored.version == 3 {
-            // Version 3 didn't tell long prompts apart: only logs with that model are read again.
-            files = stored.files.filter { !$0.value.hours.values.contains { $0.model.hasPrefix(ClaudePrices.longPromptModel) } }
+            longPromptLimits = stored.longPromptLimits ?? [:]
         } else {
             files = [:]
         }
     }
 
+    /// Long prompts are told apart while reading, so when the price list changes a model's limit,
+    /// the logs with that model are read again.
+    private func applyLongPromptLimits() -> Bool {
+        let limits = ClaudePrices.current.longPromptLimits
+        guard limits != longPromptLimits else { return false }
+        let changed = Set(limits.keys).union(longPromptLimits.keys).filter { limits[$0] != longPromptLimits[$0] }
+        files = files.filter { _, state in
+            !state.hours.values.contains { hour in changed.contains { PriceTable.matches(hour.model, entry: $0) } }
+        }
+        longPromptLimits = limits
+        return true
+    }
+
     private func save() {
-        guard let data = try? JSONEncoder().encode(Stored(version: Self.formatVersion, files: files)) else { return }
+        guard let data = try? JSONEncoder().encode(Stored(version: Self.formatVersion, files: files, longPromptLimits: longPromptLimits)) else { return }
         try? Support.writePrivate(data, to: storeURL)
     }
 
     /// Brings the index up to date for these accounts' folders.
     func update(_ folders: [(Provider, URL)]) {
         let cutoff = Date().addingTimeInterval(-Self.horizon)
-        var changed = false
+        var changed = applyLongPromptLimits()
         for (provider, dir) in folders {
             let root = dir.appendingPathComponent(provider == .claude ? "projects" : "sessions")
             guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { continue }

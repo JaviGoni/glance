@@ -52,7 +52,8 @@ struct StatsPane: View {
 
             StatsCard(module: .cost, title: tr("Tokens y coste estimado", "Tokens and estimated cost"), symbol: "dollarsign.circle", color: .green,
                       footer: tr("Coste a precio de la API de Anthropic, no lo que pagas con tu suscripción. Codex muestra solo tokens: no hay precios fiables de sus modelos.",
-                                 "Cost at Anthropic API prices, not what you pay with your subscription. Codex shows tokens only: there are no reliable prices for its models.")) {
+                                 "Cost at Anthropic API prices, not what you pay with your subscription. Codex shows tokens only: there are no reliable prices for its models.")
+                          + (PriceFeed.shared.updatedText.map { tr(" Precios del \($0).", " Prices from \($0).") } ?? "")) {
                 cost
             }
 
@@ -73,7 +74,7 @@ struct StatsPane: View {
                 activeSessions
             }
         }
-        .task { await load() }
+        .task(id: PriceFeed.shared.table) { await load() } // again if new prices arrive
     }
 
     // MARK: Card contents
