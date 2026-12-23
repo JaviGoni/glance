@@ -31,7 +31,19 @@ private struct UpdateButton: View {
         let updater = Updater.shared
         if let release = updater.available {
             let name = release.title(currentVersion: appShortVersion)
-            if updater.phase == .installing {
+            if case let .downloading(fraction) = updater.phase {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill").frame(width: MenuButton.iconWidth)
+                    Text(tr("Descargando \(name)", "Downloading \(name)"))
+                        .fixedSize()
+                    ProgressView(value: fraction)
+                    Text("\(Int((fraction * 100).rounded())) %")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                        .frame(width: 42, alignment: .trailing)
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+            } else if updater.phase == .installing {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).frame(width: MenuButton.iconWidth)
                     Text(tr("Instalando \(name)…", "Installing \(name)…"))

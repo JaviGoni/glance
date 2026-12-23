@@ -56,7 +56,9 @@ private struct UpdateSection: View {
             SettingsRow(title: updater.available.map { tr("\($0.title(currentVersion: appShortVersion)) disponible",
                                                           "\($0.title(currentVersion: appShortVersion)) available") } ?? appVersionText,
                         detail: detail(updater), symbol: "arrow.down.circle", color: .blue) {
-                if updater.isBusy {
+                if case let .downloading(fraction) = updater.phase {
+                    ProgressView(value: fraction).frame(width: 120)
+                } else if updater.isBusy {
                     ProgressView().controlSize(.small)
                 } else if updater.available != nil {
                     Button(tr("Instalar", "Install")) { Task { await updater.install() } }
@@ -71,7 +73,10 @@ private struct UpdateSection: View {
     private func detail(_ updater: Updater) -> String {
         switch updater.phase {
         case .checking: return tr("Buscando…", "Checking…")
-        case .installing: return tr("Descargando e instalando. Glance se reabrirá sola.", "Downloading and installing. Glance will reopen by itself.")
+        case let .downloading(fraction):
+            let percent = Int((fraction * 100).rounded())
+            return tr("Descargando… \(percent) %", "Downloading… \(percent) %")
+        case .installing: return tr("Instalando. Glance se reabrirá sola.", "Installing. Glance will reopen by itself.")
         case let .failed(message): return message
         case .idle:
             if updater.available != nil { return tr("Glance se cerrará y se reabrirá actualizada.", "Glance will quit and reopen, updated.") }

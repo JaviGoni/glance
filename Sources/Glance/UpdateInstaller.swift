@@ -14,14 +14,17 @@ enum UpdateInstaller {
         let previousApp: URL
     }
 
-    static func install(_ release: UpdateRelease, over app: URL, bundleID: String, currentBuild: Int) async throws -> Installed {
+    /// `onProgress` gets the downloaded fraction, and 1 once the zip is here and only installing is left.
+    static func install(_ release: UpdateRelease, over app: URL, bundleID: String, currentBuild: Int,
+                        onProgress: @escaping @Sendable (Double) -> Void) async throws -> Installed {
         guard canReplace(app) else { throw UpdateError.notReplaceable }
         // Same volume as the app, so the swap is two renames and never a half-copied app.
         guard let folder = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                         appropriateFor: app, create: true) else { throw UpdateError.notReplaceable }
         do {
             let zip = folder.appendingPathComponent("Glance.zip")
-            try await download(release, to: zip)
+            try await download(release, to: zip, onProgress: onProgress)
+            onProgress(1)
             let unpacked = folder.appendingPathComponent("new")
             try unzip(zip, to: unpacked)
             let newApp = unpacked.appendingPathComponent("Glance.app")
@@ -44,9 +47,10 @@ enum UpdateInstaller {
             && FileManager.default.isWritableFile(atPath: app.path)
     }
 
-    private static func download(_ release: UpdateRelease, to zip: URL) async throws {
+    static func download(_ release: UpdateRelease, to zip: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws {
         do {
-            let (file, response) = try await URLSession.shared.download(for: URLRequest(url: release.download, timeoutInterval: 60))
+            let (file, response) = try await URLSession.shared.download(for: URLRequest(url: release.download, timeoutInterval: 60),
+                                                                         delegate: DownloadProgress(expected: release.bytes, onChange: onProgress))
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError.download }
             try FileManager.default.moveItem(at: file, to: zip)
         } catch {
@@ -141,5 +145,37 @@ enum UpdateInstaller {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
+    }
+}
+
+/// Reports a download's fraction each time it grows by a whole percent. The async `download` never
+/// calls the delegate's own progress method, so this watches the task instead.
+private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let expected: Double
+    private let onChange: @Sendable (Double) -> Void
+    private let lock = NSLock()
+    private var observation: NSKeyValueObservation?
+    private var lastPercent = 0
+
+    init(expected: Int, onChange: @escaping @Sendable (Double) -> Void) {
+        self.expected = Double(expected)
+        self.onChange = onChange
+    }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        let observation = task.observe(\.countOfBytesReceived) { [weak self] task, _ in
+            self?.received(task.countOfBytesReceived)
+        }
+        lock.withLock { self.observation = observation }
+    }
+
+    private func received(_ bytes: Int64) {
+        let percent = min(Int(Double(bytes) / expected * 100), 99) // 100 is for the caller, once it's checked
+        let grew = lock.withLock {
+            guard percent > lastPercent else { return false }
+            lastPercent = percent
+            return true
+        }
+        if grew { onChange(Double(percent) / 100) }
     }
 }

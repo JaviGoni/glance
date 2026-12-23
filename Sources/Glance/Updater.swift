@@ -9,7 +9,10 @@ final class Updater {
     static let shared = Updater()
 
     enum Phase: Equatable {
-        case idle, checking, installing
+        case idle, checking
+        /// Downloaded fraction, 0–1.
+        case downloading(Double)
+        case installing
         case failed(String)
     }
 
@@ -23,7 +26,12 @@ final class Updater {
 
     private static let interval: TimeInterval = 86_400
 
-    var isBusy: Bool { phase == .checking || phase == .installing }
+    var isBusy: Bool {
+        switch phase {
+        case .checking, .downloading, .installing: true
+        case .idle, .failed: false
+        }
+    }
 
     /// Every hour it sees whether a day has passed, instead of sleeping a whole day: timers stop
     /// while the Mac sleeps, and a check without network gets another chance soon.
@@ -59,12 +67,14 @@ final class Updater {
 
     func install() async {
         guard let release = available, !isBusy, let bundleID = Bundle.main.bundleIdentifier else { return }
-        phase = .installing
+        phase = .downloading(0)
         let app = Bundle.main.bundleURL
         let build = Changelog.currentBuild
         do {
             let installed = try await Task.detached {
-                try await UpdateInstaller.install(release, over: app, bundleID: bundleID, currentBuild: build)
+                try await UpdateInstaller.install(release, over: app, bundleID: bundleID, currentBuild: build) { fraction in
+                    Task { @MainActor in Updater.shared.downloaded(fraction) }
+                }
             }.value
             Support.log("update: build \(release.build) installed, relaunching")
             do {
@@ -78,6 +88,12 @@ final class Updater {
         } catch {
             phase = .failed((error as? UpdateError ?? .replace).message)
         }
+    }
+
+    /// Reports can arrive out of order, or after a failure: only forward steps of a download count.
+    private func downloaded(_ fraction: Double) {
+        guard case let .downloading(current) = phase else { return }
+        if fraction >= 1 { phase = .installing } else if fraction > current { phase = .downloading(fraction) }
     }
 
     /// Nil when nothing is published yet or the release has no valid Glance zip.
