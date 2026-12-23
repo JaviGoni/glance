@@ -1,0 +1,4 @@
+{"timestamp":"2026-10-23T08:00:00.000Z","type":"session_meta","payload":{"cwd":"/Users/persona/Proyectos/App","source":"vscode","originator":"codex_work_desktop"}}
+{"timestamp":"2026-10-23T08:00:01.000Z","type":"turn_context","payload":{"cwd":"/Users/persona/Proyectos/App","model":"gpt-6-luna","effort":"medium"}}
+{"timestamp":"2026-10-23T08:01:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50}},"rate_limits":{"primary":{"used_percent":1.0,"window_minutes":300},"secondary":{"used_percent":10.0,"window_minutes":10080}}}}
+{"timestamp":"2026-10-23T09:00:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":2000,"cached_input_tokens":0,"output_tokens":100}},"rate_limits":{"primary":{"used_percent":3.0,"window_minutes":300},"secondary":{"used_percent":12.5,"window_minutes":10080}}}}

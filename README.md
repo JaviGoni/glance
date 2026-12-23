@@ -1,0 +1,48 @@
+# Glance
+
+Native macOS menu bar app that shows what's left of your Claude Code and Codex 5-hour and weekly limits.
+
+- **Menu bar:** remaining 5-hour and weekly percentage, with orange and red thresholds. The logo spins while Claude Code or Codex is working.
+- **Several accounts:** one per config folder (`~/.claude*`, `~/.codex*`).
+- **Pace forecast:** when you'll run out if you keep going like this.
+- **Notifications:** low limits, resets, pace, expiring sessions and a daily summary.
+- **Statistics:** 7- or 30-day history, tokens per model, estimated Claude cost at API prices and active sessions.
+- **English and Spanish**, with Liquid Glass on macOS 27.
+
+## Requirements
+
+- macOS 15 or later
+- Claude Code and/or Codex, already signed in
+- Xcode with Swift 6, to build it
+
+## Build
+
+```bash
+./build.sh
+```
+
+This runs the tests and creates `build/Glance.app`. Move it to your Applications folder and open it.
+
+The app is signed ad hoc, not notarized. If you send it to someone else, macOS will block it until they run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Glance.app
+```
+
+## What it reads and where it goes
+
+Glance has no server, analytics or telemetry. It talks only to Anthropic and OpenAI, with the sessions you already have on your Mac.
+
+- **Claude:** reads Claude Code's session from the Keychain or `.credentials.json`. When it expires, Glance renews it, updates Claude Code's copy and keeps its own in `~/Library/Application Support/Glance`, readable only by your user.
+- **Codex:** reads the session in `auth.json` and never changes it.
+- **Session logs:** read locally for the statistics, and never uploaded.
+
+The usage endpoints are not public APIs, so they can change without notice and break Glance until it's updated.
+
+## Disclaimer
+
+Glance is an unofficial project, not affiliated with or endorsed by Anthropic or OpenAI. Claude, Codex and their logos are trademarks of their respective owners and are not covered by this project's license.
+
+## License
+
+[MIT](LICENSE)

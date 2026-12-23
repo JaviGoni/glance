@@ -1,0 +1,8 @@
+{
+  "plan_type": "self_serve_business_prolite",
+  "rate_limit": {
+    "primary_window": {"used_percent": 64, "limit_window_seconds": 604800, "reset_after_seconds": 300000, "reset_at": 1793204043},
+    "secondary_window": null
+  },
+  "credits": {"has_credits": false, "balance": null}
+}

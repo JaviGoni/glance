@@ -1,0 +1,14 @@
+{
+  "five_hour": {"utilization": 52.0, "resets_at": "2026-10-23T12:50:00.123456+00:00", "limit_dollars": null},
+  "seven_day": {"utilization": 7.0, "resets_at": "2026-10-26T20:59:59.757700+00:00"},
+  "seven_day_opus": null,
+  "seven_day_sonnet": null,
+  "iguana_necktie": {"utilization": 0.0, "resets_at": "2026-11-05T07:59:00+00:00", "limit_dollars": 100},
+  "extra_usage": {"is_enabled": false, "monthly_limit": null, "used_credits": null},
+  "spend": {"used": {"amount_minor": 1250, "currency": "USD", "exponent": 2}, "limit": {"amount_minor": 5000, "currency": "USD", "exponent": 2}, "percent": 25, "enabled": true},
+  "seven_day_breakdown": {"rows": [
+    {"key": "claude_code", "display_name": "Claude Code", "percent": 82},
+    {"key": "chat", "display_name": "Chats", "percent": 15},
+    {"key": "cowork", "display_name": "Cowork", "percent": 3}
+  ]}
+}

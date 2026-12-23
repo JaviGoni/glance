@@ -1,0 +1,12 @@
+{
+  "email": "persona@example.com",
+  "plan_type": "team",
+  "rate_limit": {
+    "allowed": true,
+    "primary_window": {"used_percent": 0, "limit_window_seconds": 18000, "reset_after_seconds": 18000, "reset_at": 1792677041},
+    "secondary_window": {"used_percent": 36, "limit_window_seconds": 604800, "reset_after_seconds": 545002, "reset_at": 1793204043}
+  },
+  "credits": {"has_credits": true, "unlimited": false, "balance": null},
+  "spend_control": {"reached": false, "individual_limit": {"unit": "credit", "limit": "1", "used": "0.25", "used_percent": 25}},
+  "rate_limit_reset_credits": {"available_count": 3, "applicable_available_count": 1}
+}

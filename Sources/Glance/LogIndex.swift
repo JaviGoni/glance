@@ -1,0 +1,275 @@
+import Foundation
+
+/// What one line of a Codex session log gives (Claude lines give a `ClaudeMessage`).
+enum LogRecord: Sendable, Equatable, Codable {
+    /// Codex token use for one turn.
+    case codexTokens(CodexTokens)
+    /// Codex's weekly limit as it logged it at that moment.
+    case codexWeekly(t: Double, used: Double)
+}
+
+struct ClaudeMessage: Sendable, Equatable, Codable {
+    var t: Double
+    var id: String?
+    var model: String
+    var input: Double, output: Double, cacheWrite: Double, cacheRead: Double
+    /// Part of `cacheWrite` kept for an hour instead of 5 minutes.
+    var cacheWrite1h: Double = 0
+}
+
+struct CodexTokens: Sendable, Equatable, Codable {
+    var t: Double
+    var model: String
+    var input: Double, cached: Double, output: Double
+}
+
+/// Turns log lines into records. Pure functions, so they're tested against saved sample lines.
+enum LogParser {
+    /// A Claude Code line: an assistant message with `usage`; anything else is nil.
+    static func claude(_ line: Substring) -> ClaudeMessage? {
+        guard line.contains("\"usage\""), let json = parse(line),
+              let message = json["message"] as? [String: Any], message["role"] as? String == "assistant",
+              let model = message["model"] as? String, !model.hasPrefix("<"),
+              let usage = message["usage"] as? [String: Any],
+              let t = Support.parseISODate(json["timestamp"])?.timeIntervalSince1970 else { return nil }
+        let n = { Support.double(usage[$0]) ?? 0 }
+        return ClaudeMessage(t: t, id: message["id"] as? String, model: model,
+                             input: n("input_tokens"), output: n("output_tokens"),
+                             cacheWrite: n("cache_creation_input_tokens"), cacheRead: n("cache_read_input_tokens"),
+                             cacheWrite1h: Support.double((usage["cache_creation"] as? [String: Any])?["ephemeral_1h_input_tokens"]) ?? 0)
+    }
+
+    /// The parts of a Codex line Glance uses. `model` carries the model of the latest turn context
+    /// (it's updated when the line is one).
+    static func codex(_ line: Substring, model: inout String?) -> (records: [LogRecord], cwd: String?, isHelper: Bool?) {
+        guard line.contains("\"turn_context\"") || line.contains("\"token_count\"") || line.contains("\"session_meta\""),
+              let json = parse(line), let payload = json["payload"] as? [String: Any] else { return ([], nil, nil) }
+        switch json["type"] as? String {
+        case "session_meta":
+            // Sessions Codex starts itself (e.g. its guardian) have `source: {"subagent": …}`.
+            let helper = (payload["source"] as? [String: Any])?["subagent"] != nil
+            return ([], payload["cwd"] as? String, helper)
+        case "turn_context":
+            model = payload["model"] as? String ?? model
+            return ([], payload["cwd"] as? String, nil)
+        default:
+            guard let t = Support.parseISODate(json["timestamp"])?.timeIntervalSince1970 else { return ([], nil, nil) }
+            var records: [LogRecord] = []
+            if let info = payload["info"] as? [String: Any], let last = info["last_token_usage"] as? [String: Any] {
+                let n = { Support.double(last[$0]) ?? 0 }
+                records.append(.codexTokens(CodexTokens(t: t, model: model ?? "codex",
+                                                        input: max(n("input_tokens") - n("cached_input_tokens"), 0),
+                                                        cached: n("cached_input_tokens"), output: n("output_tokens"))))
+            }
+            // The weekly window is "secondary" on plans with a 5-hour limit and "primary" on plans
+            // that only have the weekly one; pick it by length (7 days = 10 080 min).
+            if let limits = payload["rate_limits"] as? [String: Any],
+               let weekly = ["primary", "secondary"].lazy.compactMap({ limits[$0] as? [String: Any] })
+                   .first(where: { Support.double($0["window_minutes"]) == 10_080 }) ?? limits["secondary"] as? [String: Any],
+               let used = Support.double(weekly["used_percent"]) {
+                records.append(.codexWeekly(t: t, used: used))
+            }
+            return (records, nil, nil)
+        }
+    }
+
+    /// A top-level string field read without parsing the whole line (lines can be megabytes long
+    /// with screenshots in them): `"cwd":"/Users/…"` → "/Users/…".
+    static func stringField(_ name: String, in line: Substring) -> String? {
+        guard let start = line.range(of: "\"\(name)\":\""), let end = line[start.upperBound...].firstIndex(of: "\"") else { return nil }
+        return String(line[start.upperBound..<end])
+    }
+
+    static func parse(_ line: Substring) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+    }
+}
+
+/// Token use of one model in one hour: what the index keeps instead of every message, which is
+/// enough for daily charts and Estadísticas and far smaller.
+struct HourTokens: Sendable, Equatable, Codable {
+    var provider: Provider
+    /// Start of the hour, seconds since 1970.
+    var hour: Double
+    var model: String
+    var input: Double = 0, output: Double = 0, cacheWrite: Double = 0, cacheRead: Double = 0
+    /// Part of `cacheWrite` kept for an hour instead of 5 minutes.
+    var cacheWrite1h: Double = 0
+
+    static func start(of t: Double) -> Double { (t / 3600).rounded(.down) * 3600 }
+}
+
+/// Session logs of the last 31 days, parsed once and then read incrementally: each file remembers
+/// how far it was read, and later updates only parse the lines appended since. It keeps totals per
+/// hour and model (and Codex's weekly % only when it changes), and is saved to disk, so a new launch
+/// only reads what changed (logs can add up to hundreds of MB).
+actor LogIndex {
+    static let shared = LogIndex()
+
+    /// Everything Glance knows about one log file.
+    struct FileInfo: Sendable, Codable {
+        var provider: Provider
+        var modified: Date
+        var cwd: String?
+        /// Latest model seen (Claude: last assistant message; Codex: last turn context).
+        var model: String?
+        /// Codex sessions started by Codex itself.
+        var isHelper = false
+    }
+
+    private struct FileState: Codable {
+        var info: FileInfo
+        var offset: UInt64 = 0
+        /// "<hour>|<model>" → totals.
+        var hours: [String: HourTokens] = [:]
+        /// Codex weekly % readings, one per change.
+        var weekly: [WeeklyReading] = []
+        /// Claude Code writes a message again while it streams; the repeat right after is skipped.
+        var lastMessageID: String?
+
+        mutating func add(_ tokens: HourTokens) {
+            let key = "\(Int(tokens.hour))|\(tokens.model)"
+            var total = hours[key] ?? HourTokens(provider: tokens.provider, hour: tokens.hour, model: tokens.model)
+            total.input += tokens.input
+            total.output += tokens.output
+            total.cacheWrite += tokens.cacheWrite
+            total.cacheRead += tokens.cacheRead
+            total.cacheWrite1h += tokens.cacheWrite1h
+            hours[key] = total
+        }
+    }
+
+    struct WeeklyReading: Sendable, Codable, Equatable {
+        var t: Double
+        var used: Double
+    }
+
+    private var files: [String: FileState]
+    static let horizon: TimeInterval = 31 * 86_400
+    /// Bump when what's stored per file changes, so an old index is rebuilt instead of misread.
+    private static let formatVersion = 3
+    private let storeURL: URL
+
+    private struct Stored: Codable {
+        var version: Int
+        var files: [String: FileState]
+    }
+
+    init(storeURL: URL = Support.privateFile("log-index.json")) {
+        self.storeURL = storeURL
+        if let data = try? Data(contentsOf: storeURL), let stored = try? JSONDecoder().decode(Stored.self, from: data),
+           stored.version == Self.formatVersion {
+            files = stored.files
+        } else {
+            files = [:]
+        }
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(Stored(version: Self.formatVersion, files: files)) else { return }
+        try? Support.writePrivate(data, to: storeURL)
+    }
+
+    /// Brings the index up to date for these accounts' folders.
+    func update(_ folders: [(Provider, URL)]) {
+        let cutoff = Date().addingTimeInterval(-Self.horizon)
+        var changed = false
+        for (provider, dir) in folders {
+            let root = dir.appendingPathComponent(provider == .claude ? "projects" : "sessions")
+            guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { continue }
+            for case let found as URL in e where found.pathExtension == "jsonl" {
+                let url = found.resolvingSymlinksInPath()
+                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                guard let modified = values?.contentModificationDate, modified > cutoff else { continue }
+                if files[url.path]?.info.modified == modified { continue }
+                read(url, provider: provider, modified: modified, size: UInt64(values?.fileSize ?? 0))
+                changed = true
+            }
+        }
+        let before = files.count
+        files = files.filter { $0.value.info.modified > cutoff }
+        if changed || files.count != before { save() }
+    }
+
+    /// Hourly token totals from files under `folders`, for hours starting at or after `since`'s hour.
+    func hourTokens(in folders: [URL], since: Date) -> [HourTokens] {
+        let start = HourTokens.start(of: since.timeIntervalSince1970)
+        return matching(folders).flatMap(\.hours.values).filter { $0.hour >= start }
+    }
+
+    /// Codex weekly % readings from files under `folders`, since `since`, oldest first.
+    func weeklyReadings(in folders: [URL], since: Date) -> [WeeklyReading] {
+        let start = since.timeIntervalSince1970
+        return matching(folders).flatMap(\.weekly).filter { $0.t >= start }.sorted { $0.t < $1.t }
+    }
+
+    /// Files under `folders` changed since `since`, with their path.
+    func files(in folders: [URL], since: Date) -> [(path: String, info: FileInfo)] {
+        let prefixes = Self.prefixes(folders)
+        return files.filter { path, state in
+            state.info.modified >= since && prefixes.contains { path.hasPrefix($0) }
+        }
+        .map { ($0.key, $0.value.info) }
+    }
+
+    private func matching(_ folders: [URL]) -> [FileState] {
+        let prefixes = Self.prefixes(folders)
+        return files.filter { path, _ in prefixes.contains { path.hasPrefix($0) } }.map(\.value)
+    }
+
+    /// Files are stored by resolved path, so a folder reached through a link (`/var` → `/private/var`)
+    /// still matches.
+    private static func prefixes(_ folders: [URL]) -> [String] {
+        folders.map { $0.resolvingSymlinksInPath().path + "/" }
+    }
+
+    private func read(_ url: URL, provider: Provider, modified: Date, size: UInt64) {
+        var state = files[url.path] ?? FileState(info: FileInfo(provider: provider, modified: modified))
+        if size < state.offset { state = FileState(info: FileInfo(provider: provider, modified: modified)) } // rewritten
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+        defer { try? handle.close() }
+        try? handle.seek(toOffset: state.offset)
+        let data = handle.readDataToEndOfFile()
+        // Only complete lines; a line still being written is read next time.
+        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else {
+            state.info.modified = modified
+            files[url.path] = state
+            return
+        }
+        let complete = data[data.startIndex...lastNewline]
+        state.offset += UInt64(complete.count)
+        var model = state.info.model
+        for line in String(decoding: complete, as: UTF8.self).split(separator: "\n") {
+            switch provider {
+            case .claude:
+                // Latest project folder of the session (it can change mid-session).
+                if let cwd = LogParser.stringField("cwd", in: line) { state.info.cwd = cwd }
+                if let message = LogParser.claude(line) {
+                    state.info.model = message.model
+                    if let id = message.id, id == state.lastMessageID { continue }
+                    state.lastMessageID = message.id
+                    state.add(HourTokens(provider: .claude, hour: HourTokens.start(of: message.t), model: message.model,
+                                         input: message.input, output: message.output,
+                                         cacheWrite: message.cacheWrite, cacheRead: message.cacheRead,
+                                         cacheWrite1h: message.cacheWrite1h))
+                }
+            case .codex:
+                let parsed = LogParser.codex(line, model: &model)
+                if let cwd = parsed.cwd { state.info.cwd = cwd }
+                if let helper = parsed.isHelper { state.info.isHelper = helper }
+                state.info.model = model
+                for record in parsed.records {
+                    switch record {
+                    case let .codexTokens(c):
+                        state.add(HourTokens(provider: .codex, hour: HourTokens.start(of: c.t), model: c.model,
+                                             input: c.input, output: c.output, cacheRead: c.cached))
+                    case let .codexWeekly(t, used):
+                        if state.weekly.last?.used != used { state.weekly.append(WeeklyReading(t: t, used: used)) }
+                    }
+                }
+            }
+        }
+        state.info.modified = modified
+        files[url.path] = state
+    }
+}
