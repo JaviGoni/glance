@@ -44,7 +44,7 @@ enum DefaultsKey {
     static let accounts = "accounts.v1"
     static let brokenAccounts = "brokenAccounts.v1"
     static let dailySummaryDate = "dailySummaryDate"
-    static let lastSeenBuild = "lastSeenBuild"
+    static let lastSeenVersion = "lastSeenVersion"
     static let notified = "notified.v1"
     static let paceSent = "paceSent.v1"
     static let removedFolders = "removedFolders.v1"
