@@ -35,7 +35,7 @@ enum CodexFetcher {
                 snap.usageEvents = await Backfill.codex(dir: dir)
                 if !snap.windows.isEmpty { return snap }
             } catch {
-                snap.problem = AccountProblem(error)
+                snap.problem = problem(error, token: token, now: Date())
             }
         } else {
             snap.problem = .notSignedIn
@@ -46,10 +46,19 @@ enum CodexFetcher {
             snap.windows = logged.windows
             snap.updatedAt = logged.date
             snap.note = tr("datos del último log", "data from the last log")
-            // Old numbers are fine to show; only a sign-in problem is still worth telling.
-            if snap.problem?.needsLogin != true { snap.problem = nil }
+            // Old numbers are fine to show; only what the user has to fix is still worth telling.
+            if snap.problem?.needsUser != true { snap.problem = nil }
         }
         return snap
+    }
+
+    /// A refused token that was past its date only needs Codex to renew it; refused before that, the
+    /// session itself is gone. Glance never renews it: that would sign Codex out.
+    static func problem(_ error: Error, token: String, now: Date) -> AccountProblem {
+        let problem = AccountProblem(error)
+        guard problem == .tokenRejected, let exp = Support.double(Support.decodeJWT(token)?["exp"]) else { return problem }
+        let expiry = Date(timeIntervalSince1970: exp)
+        return expiry <= now ? .accessExpired(expiry) : problem
     }
 
     /// The response still has the `rate_limit` block Glance reads.

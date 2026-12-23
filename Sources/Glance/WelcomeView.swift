@@ -97,6 +97,8 @@ struct WelcomeView: View {
         }
         // Signed out and without the command line tool to sign in (e.g. Claude used only from its app).
         if snapshots.contains(where: { $0.problem?.needsLogin == true }) { return Self.isInstalled(provider) ? .needsLogin : .needsCLI }
+        // Signed in, just not used for a while: the panel says how to get the numbers back.
+        if let idle = snapshots.first(where: { $0.problem?.needsUser == true }) { return .ready(email: idle.email) }
         if accounts.isEmpty { return Self.isInstalled(provider) ? .needsLogin : .notInstalled }
         return snapshots.isEmpty ? .checking : .needsLogin
     }

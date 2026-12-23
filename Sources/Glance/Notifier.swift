@@ -97,16 +97,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
 
-    /// Once per outage: when an account starts needing a new sign-in. Cleared when it works again,
+    /// Once per outage: when an account starts needing the user (see `deservesAlert`). Cleared when it works again,
     /// so a later outage notifies again.
     func checkConnection(_ account: AccountConfig, name: String, problem: AccountProblem?) {
         var broken = Set(UserDefaults.standard.stringArray(forKey: DefaultsKey.brokenAccounts) ?? [])
         let key = account.id.uuidString
-        guard problem?.needsLogin == true else {
+        guard let problem, problem.needsUser else {
             if broken.remove(key) != nil { UserDefaults.standard.set(Array(broken), forKey: DefaultsKey.brokenAccounts) }
             return
         }
-        guard !broken.contains(key) else { return }
+        guard !broken.contains(key), problem.deservesAlert(now: Date()) else { return }
         broken.insert(key)
         UserDefaults.standard.set(Array(broken), forKey: DefaultsKey.brokenAccounts)
         guard settings.connectionAlerts, !account.muted else { return }
@@ -114,8 +114,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let command = account.provider == .claude ? "claude" : "codex"
         let content = UNMutableNotificationContent()
         content.title = "\(account.provider.title) · \(name)"
-        content.body = tr("Glance ha perdido la sesión y no puede leer tu uso. Abre \(command) en la terminal e inicia sesión.",
-                          "Glance lost the session and can't read your usage. Open \(command) in the terminal and sign in.")
+        content.body = problem.needsLogin
+            ? tr("Glance ha perdido la sesión y no puede leer tu uso. Abre \(command) en la terminal e inicia sesión.",
+                 "Glance lost the session and can't read your usage. Open \(command) in the terminal and sign in.")
+            : tr("Hace días que no usas Codex y Glance no puede leer tu uso. Abre Codex y envía un mensaje para recuperarlo.",
+                 "You haven't used Codex for days and Glance can't read your usage. Open Codex and send a message to get it back.")
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "broken|\(key)", content: content, trigger: nil))
     }

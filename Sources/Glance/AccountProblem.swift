@@ -9,6 +9,9 @@ enum AccountProblem: Sendable, Equatable {
     case sessionExpired
     /// The API refused the token (401/403).
     case tokenRejected
+    /// Codex's 10-day access token ran out on that date. The session is still good: Codex renews the
+    /// token by itself the next time it's used, so there's nothing to sign in to.
+    case accessExpired(Date)
     /// The API is limiting requests (429); passes by itself.
     case rateLimited
     /// No network; passes by itself.
@@ -28,6 +31,19 @@ enum AccountProblem: Sendable, Equatable {
         case .notSignedIn, .sessionExpired, .tokenRejected: true
         default: false
         }
+    }
+
+    /// Only the user can fix it, by signing in or by using Codex.
+    var needsUser: Bool {
+        if case .accessExpired = self { return true }
+        return needsLogin
+    }
+
+    /// Whether it's worth a notification. Someone who uses Codex renews an expired token without
+    /// noticing, so that one waits three days (a weekend and a bit) before bothering anybody.
+    func deservesAlert(now: Date) -> Bool {
+        if case let .accessExpired(date) = self { return now.timeIntervalSince(date) >= 3 * 86_400 }
+        return needsLogin
     }
 
     /// How long to wait before trying this account again, growing with each failure in a row
@@ -63,6 +79,8 @@ enum AccountProblem: Sendable, Equatable {
         case .notSignedIn: return tr("sin sesión iniciada: \(signIn)", "not signed in: \(signIn)")
         case .sessionExpired: return tr("sesión caducada: \(signIn)", "session expired: \(signIn)")
         case .tokenRejected: return tr("sesión rechazada: \(signIn)", "session rejected: \(signIn)")
+        case .accessExpired: return tr("abre Codex y envía un mensaje para volver a leer tu uso",
+                                       "open Codex and send a message to read your usage again")
         case .rateLimited: return tr("la API limita las consultas", "the API is rate limiting")
         case .offline: return tr("sin conexión", "offline")
         case let .server(code): return tr("error del servidor (\(code))", "server error (\(code))")
