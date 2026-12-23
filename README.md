@@ -1,5 +1,7 @@
 # Glance
 
+[![Tests](https://github.com/JaviGoni/glance/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/JaviGoni/glance/actions/workflows/tests.yml)
+
 Native macOS menu bar app that shows what's left of your Claude Code and Codex 5-hour and weekly limits.
 
 - **Menu bar:** remaining 5-hour and weekly percentage, with orange and red thresholds. The logo spins while Claude Code or Codex is working.

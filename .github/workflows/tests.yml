@@ -1,0 +1,31 @@
+# Tests, builds and packs Glance on GitHub's Mac with every push. Publishes nothing.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run it replaces.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    # Standard runner (free in public repositories) with the macOS 27 SDK that Liquid Glass needs.
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test, build and pack
+        run: ./release.sh
+      - name: Test details
+        if: failure()
+        run: cat .build/test-output.txt || true
