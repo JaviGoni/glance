@@ -1,8 +1,14 @@
-# Glance
+<p align="center">
+  <img src="docs/icon.png" width="128" height="128" alt="Glance icon">
+</p>
 
-[![Tests](https://github.com/JaviGoni/glance/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/JaviGoni/glance/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/v/release/JaviGoni/glance?label=release&color=e05d44)](https://github.com/JaviGoni/glance/releases/latest)
-[![License](https://img.shields.io/github/license/JaviGoni/glance?label=license&color=007ec6)](LICENSE)
+<h1 align="center">Glance</h1>
+
+<p align="center">
+  <a href="https://github.com/JaviGoni/glance/actions/workflows/tests.yml"><img src="https://github.com/JaviGoni/glance/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/JaviGoni/glance/releases/latest"><img src="https://img.shields.io/github/v/release/JaviGoni/glance?label=release&color=e05d44" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/JaviGoni/glance?label=license&color=007ec6" alt="License"></a>
+</p>
 
 Native macOS menu bar app that shows what's left of your Claude Code and Codex 5-hour and weekly limits.
 
