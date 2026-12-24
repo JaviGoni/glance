@@ -7,7 +7,7 @@ struct ForecastTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func window(used: Double, resetsIn: TimeInterval, length: TimeInterval = 18_000) -> UsageWindow {
-        UsageWindow(label: UsageWindow.fiveHourLabel, usedPercent: used, resetsAt: now.addingTimeInterval(resetsIn), windowSeconds: length)
+        UsageWindow(id: UsageWindow.fiveHourID, label: UsageWindow.fiveHourLabel, usedPercent: used, resetsAt: now.addingTimeInterval(resetsIn), windowSeconds: length)
     }
 
     @Test func runsOutBeforeResetFromRecentPace() {
@@ -44,10 +44,18 @@ struct ForecastTests {
     }
 
     /// Red is always below orange: at most half of it, in 5 % steps.
-    @Test(arguments: [(50, [25, 20, 15, 10, 5]), (25, [10, 5]), (20, [10, 5]), (15, [5]), (10, [5])])
-    @MainActor
-    func redThresholdChoices(orange: Int, reds: [Int]) {
-        #expect(AppSettings.redChoices(forOrange: orange) == reds)
+    @Test(arguments: [(50, 25), (25, 10), (20, 10), (15, 5), (10, 5)])
+    func highestRedThreshold(orange: Int, red: Int) {
+        #expect(Thresholds(orange: orange, red: 50).red == red)
+    }
+
+    @Test func thresholdsStayInRange() {
+        var thresholds = Thresholds(orange: 35, red: 15) // every step of the slider is kept
+        #expect(thresholds.orange == 35 && thresholds.red == 15)
+        thresholds.orange = 20
+        #expect(thresholds.red == 10) // pushed down with it
+        #expect(Thresholds(orange: 5, red: 0) == Thresholds(orange: 10, red: 5))
+        #expect([21.0, 20, 11, 10].map(thresholds.level) == [.normal, .warning, .warning, .critical])
     }
 
     @Test @MainActor func weekHistoryCountsDailyIncreases() {
@@ -55,8 +63,8 @@ struct ForecastTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let history = WeekHistory(url: url)
         let id = UUID()
-        history.record(accountID: id, weekUsed: 10)
-        history.record(accountID: id, weekUsed: 15)
+        history.record(accountID: id, weekUsed: 10, resetsAt: nil)
+        history.record(accountID: id, weekUsed: 15, resetsAt: nil)
         let days = history.lastSevenDays(accountID: id)
         #expect(days.count == 7)
         #expect(days.last?.used == 5) // today: from 10 % to 15 %

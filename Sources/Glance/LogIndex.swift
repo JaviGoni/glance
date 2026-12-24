@@ -5,7 +5,7 @@ enum LogRecord: Sendable, Equatable, Codable {
     /// Codex token use for one turn.
     case codexTokens(CodexTokens)
     /// Codex's weekly limit as it logged it at that moment.
-    case codexWeekly(t: Double, used: Double)
+    case codexWeekly(WeeklyReading)
 }
 
 struct ClaudeMessage: Sendable, Equatable, Codable {
@@ -18,6 +18,25 @@ struct ClaudeMessage: Sendable, Equatable, Codable {
 
     /// Everything sent to the model in this request.
     var prompt: Double { input + cacheWrite + cacheRead }
+
+    /// This copy of a message with whatever an earlier copy of it had counted higher.
+    func completing(_ earlier: ClaudeMessage) -> ClaudeMessage {
+        var merged = self
+        merged.t = earlier.t
+        merged.input = max(input, earlier.input)
+        merged.output = max(output, earlier.output)
+        merged.cacheWrite = max(cacheWrite, earlier.cacheWrite)
+        merged.cacheRead = max(cacheRead, earlier.cacheRead)
+        merged.cacheWrite1h = max(cacheWrite1h, earlier.cacheWrite1h)
+        return merged
+    }
+}
+
+/// Codex's weekly limit at a moment, and when it said it would reset.
+struct WeeklyReading: Sendable, Equatable, Codable {
+    var t: Double // seconds since 1970, like `resetsAt`
+    var used: Double
+    var resetsAt: Double?
 }
 
 struct CodexTokens: Sendable, Equatable, Codable {
@@ -30,7 +49,7 @@ struct CodexTokens: Sendable, Equatable, Codable {
 enum LogParser {
     /// A Claude Code line: an assistant message with `usage`; anything else is nil.
     static func claude(_ line: Substring) -> ClaudeMessage? {
-        guard line.contains("\"usage\""), let json = parse(line),
+        guard line.containsBytes("\"usage\""), let json = parse(line),
               let message = json["message"] as? [String: Any], message["role"] as? String == "assistant",
               let model = message["model"] as? String, !model.hasPrefix("<"),
               let usage = message["usage"] as? [String: Any],
@@ -45,7 +64,7 @@ enum LogParser {
     /// The parts of a Codex line Glance uses. `model` carries the model of the latest turn context
     /// (it's updated when the line is one).
     static func codex(_ line: Substring, model: inout String?) -> (records: [LogRecord], cwd: String?, isHelper: Bool?) {
-        guard line.contains("\"turn_context\"") || line.contains("\"token_count\"") || line.contains("\"session_meta\""),
+        guard line.containsBytes("\"turn_context\"") || line.containsBytes("\"token_count\"") || line.containsBytes("\"session_meta\""),
               let json = parse(line), let payload = json["payload"] as? [String: Any] else { return ([], nil, nil) }
         switch json["type"] as? String {
         case "session_meta":
@@ -70,7 +89,7 @@ enum LogParser {
                let weekly = ["primary", "secondary"].lazy.compactMap({ limits[$0] as? [String: Any] })
                    .first(where: { Support.double($0["window_minutes"]) == 10_080 }) ?? limits["secondary"] as? [String: Any],
                let used = Support.double(weekly["used_percent"]) {
-                records.append(.codexWeekly(t: t, used: used))
+                records.append(.codexWeekly(WeeklyReading(t: t, used: used, resetsAt: Support.double(weekly["resets_at"]))))
             }
             return (records, nil, nil)
         }
@@ -79,8 +98,8 @@ enum LogParser {
     /// A top-level string field read without parsing the whole line (lines can be megabytes long
     /// with screenshots in them): `"cwd":"/Users/…"` → "/Users/…".
     static func stringField(_ name: String, in line: Substring) -> String? {
-        guard let start = line.range(of: "\"\(name)\":\""), let end = line[start.upperBound...].firstIndex(of: "\"") else { return nil }
-        return String(line[start.upperBound..<end])
+        guard let start = line.endOfBytes("\"\(name)\":\""), let end = line.utf8[start...].firstIndex(of: UInt8(ascii: "\"")) else { return nil }
+        return String(line[start..<end])
     }
 
     static func parse(_ line: Substring) -> [String: Any]? {
@@ -98,9 +117,10 @@ struct HourTokens: Sendable, Equatable, Codable {
     var input: Double = 0, output: Double = 0, cacheWrite: Double = 0, cacheRead: Double = 0
     /// Part of `cacheWrite` kept for an hour instead of 5 minutes.
     var cacheWrite1h: Double = 0
-    /// True for the requests priced as long prompts, kept apart from the rest of the hour. Optional
-    /// so indexes saved before it existed still load.
-    var longPrompt: Bool?
+    /// True for the requests priced as long prompts, kept apart from the rest of the hour.
+    var longPrompt = false
+
+    var isEmpty: Bool { input == 0 && output == 0 && cacheWrite == 0 && cacheRead == 0 }
 
     static func start(of t: Double) -> Double { (t / 3600).rounded(.down) * 3600 }
 }
@@ -130,24 +150,30 @@ actor LogIndex {
         var hours: [String: HourTokens] = [:]
         /// Codex weekly % readings, one per change.
         var weekly: [WeeklyReading] = []
-        /// Claude Code writes a message again while it streams; the repeat right after is skipped.
-        var lastMessageID: String?
+        /// Claude Code writes a message several times while it streams, each with the tokens so far.
+        /// Kept to replace what it added when the next, more complete one arrives.
+        var lastMessage: ClaudeMessage?
 
-        mutating func add(_ tokens: HourTokens) {
-            let key = "\(Int(tokens.hour))|\(tokens.model)" + (tokens.longPrompt == true ? "|long" : "")
-            var total = hours[key] ?? HourTokens(provider: tokens.provider, hour: tokens.hour, model: tokens.model, longPrompt: tokens.longPrompt)
-            total.input += tokens.input
-            total.output += tokens.output
-            total.cacheWrite += tokens.cacheWrite
-            total.cacheRead += tokens.cacheRead
-            total.cacheWrite1h += tokens.cacheWrite1h
-            hours[key] = total
+        mutating func add(_ message: ClaudeMessage) {
+            var message = message
+            if let id = message.id, let previous = lastMessage, previous.id == id {
+                add(HourTokens(previous), times: -1)
+                message = message.completing(previous)
+            }
+            add(HourTokens(message))
+            lastMessage = message
         }
-    }
 
-    struct WeeklyReading: Sendable, Codable, Equatable {
-        var t: Double
-        var used: Double
+        mutating func add(_ tokens: HourTokens, times: Double = 1) {
+            let key = "\(Int(tokens.hour))|\(tokens.model)" + (tokens.longPrompt ? "|long" : "")
+            var total = hours[key] ?? HourTokens(provider: tokens.provider, hour: tokens.hour, model: tokens.model, longPrompt: tokens.longPrompt)
+            total.input += tokens.input * times
+            total.output += tokens.output * times
+            total.cacheWrite += tokens.cacheWrite * times
+            total.cacheRead += tokens.cacheRead * times
+            total.cacheWrite1h += tokens.cacheWrite1h * times
+            hours[key] = total.isEmpty ? nil : total
+        }
     }
 
     private var files: [String: FileState]
@@ -155,22 +181,23 @@ actor LogIndex {
     private var longPromptLimits: [String: Double] = [:]
     static let horizon: TimeInterval = 31 * 86_400
     /// Bump when what's stored per file changes, so an old index is rebuilt instead of misread.
-    private static let formatVersion = 4
+    private static let formatVersion = 5
     private let storeURL: URL
+    private let chunkSize: Int
 
     private struct Stored: Codable {
         var version: Int
         var files: [String: FileState]
-        var longPromptLimits: [String: Double]?
+        var longPromptLimits: [String: Double]
     }
 
-    init(storeURL: URL = Support.privateFile("log-index.json")) {
+    init(storeURL: URL = Support.privateFile("log-index.json"), chunkSize: Int = 4_000_000) {
         self.storeURL = storeURL
+        self.chunkSize = chunkSize
         let stored = (try? Data(contentsOf: storeURL)).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
-        // Version 3 only lacks the long prompts, and `applyLongPromptLimits` reads those again.
-        if let stored, stored.version == Self.formatVersion || stored.version == 3 {
+        if let stored, stored.version == Self.formatVersion {
             files = stored.files
-            longPromptLimits = stored.longPromptLimits ?? [:]
+            longPromptLimits = stored.longPromptLimits
         } else {
             files = [:]
         }
@@ -253,30 +280,41 @@ actor LogIndex {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return }
         defer { try? handle.close() }
         try? handle.seek(toOffset: state.offset)
-        let data = handle.readDataToEndOfFile()
-        // Only complete lines; a line still being written is read next time.
-        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else {
-            state.info.modified = modified
-            files[url.path] = state
-            return
-        }
-        let complete = data[data.startIndex...lastNewline]
-        state.offset += UInt64(complete.count)
+        // In pieces: a session's log can be hundreds of MB. Only complete lines are parsed; one
+        // still being written is read next time.
         var model = state.info.model
-        for line in String(decoding: complete, as: UTF8.self).split(separator: "\n") {
+        var pending = Data()
+        var isOpen = true
+        while isOpen {
+            autoreleasepool {
+                guard let piece = try? handle.read(upToCount: chunkSize), !piece.isEmpty else {
+                    isOpen = false
+                    return
+                }
+                guard let lastNewline = piece.lastIndex(of: UInt8(ascii: "\n")) else {
+                    pending.append(piece)
+                    return
+                }
+                pending.append(piece[piece.startIndex...lastNewline])
+                state.offset += UInt64(pending.count)
+                parse(pending, provider: provider, into: &state, model: &model)
+                pending = Data(piece[piece.index(after: lastNewline)...])
+            }
+        }
+        state.info.modified = modified
+        files[url.path] = state
+    }
+
+    private func parse(_ lines: Data, provider: Provider, into state: inout FileState, model: inout String?) {
+        for bytes in String(decoding: lines, as: UTF8.self).utf8.split(separator: UInt8(ascii: "\n")) {
+            let line = Substring(bytes)
             switch provider {
             case .claude:
                 // Latest project folder of the session (it can change mid-session).
                 if let cwd = LogParser.stringField("cwd", in: line) { state.info.cwd = cwd }
                 if let message = LogParser.claude(line) {
                     state.info.model = message.model
-                    if let id = message.id, id == state.lastMessageID { continue }
-                    state.lastMessageID = message.id
-                    state.add(HourTokens(provider: .claude, hour: HourTokens.start(of: message.t), model: message.model,
-                                         input: message.input, output: message.output,
-                                         cacheWrite: message.cacheWrite, cacheRead: message.cacheRead,
-                                         cacheWrite1h: message.cacheWrite1h,
-                                         longPrompt: ClaudePrices.isLongPrompt(model: message.model, prompt: message.prompt) ? true : nil))
+                    state.add(message)
                 }
             case .codex:
                 let parsed = LogParser.codex(line, model: &model)
@@ -288,13 +326,38 @@ actor LogIndex {
                     case let .codexTokens(c):
                         state.add(HourTokens(provider: .codex, hour: HourTokens.start(of: c.t), model: c.model,
                                              input: c.input, output: c.output, cacheRead: c.cached))
-                    case let .codexWeekly(t, used):
-                        if state.weekly.last?.used != used { state.weekly.append(WeeklyReading(t: t, used: used)) }
+                    case let .codexWeekly(reading):
+                        if state.weekly.last.map({ $0.used != reading.used || WeeklyUse.isNewCycle(from: $0, to: reading) }) ?? true {
+                            state.weekly.append(reading)
+                        }
                     }
                 }
             }
         }
-        state.info.modified = modified
-        files[url.path] = state
+    }
+}
+
+/// Searches that compare bytes: `String`'s own compare characters, which takes many times longer on
+/// lines of megabytes.
+private extension Substring {
+    func containsBytes(_ text: String) -> Bool { endOfBytes(text) != nil }
+
+    /// Where the first appearance of `text` ends.
+    func endOfBytes(_ text: String) -> Index? {
+        let text = Array(text.utf8)
+        let offset: Int?? = utf8.withContiguousStorageIfAvailable { (line: UnsafeBufferPointer<UInt8>) -> Int? in
+            guard let base = line.baseAddress, let found = memmem(base, line.count, text, text.count) else { return nil }
+            return UnsafeRawPointer(base).distance(to: UnsafeRawPointer(found)) + text.count
+        }
+        return (offset ?? nil).map { utf8.index(startIndex, offsetBy: $0) }
+    }
+}
+
+private extension HourTokens {
+    init(_ message: ClaudeMessage) {
+        self.init(provider: .claude, hour: HourTokens.start(of: message.t), model: message.model,
+                  input: message.input, output: message.output,
+                  cacheWrite: message.cacheWrite, cacheRead: message.cacheRead, cacheWrite1h: message.cacheWrite1h,
+                  longPrompt: ClaudePrices.isLongPrompt(model: message.model, prompt: message.prompt))
     }
 }

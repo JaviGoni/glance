@@ -43,4 +43,34 @@ struct MenuBarLabelTests {
         #expect(withIcon.size.height == plain.size.height)
         #expect(withIcon.isTemplate)
     }
+
+    private func windows(_ fiveHour: Double?, _ week: Double?) -> [UsageWindow] {
+        [fiveHour.map { UsageWindow(id: UsageWindow.fiveHourID, label: "a", usedPercent: 100 - $0) },
+         week.map { UsageWindow(id: UsageWindow.weekID, label: "b", usedPercent: 100 - $0) }].compactMap { $0 }
+    }
+
+    @Test func showsTheLowestAccountWithItsOwnThresholds() {
+        let reading = MenuBarReading(provider: .claude, accounts: [
+            (windows(30, 90), Thresholds(orange: 20, red: 10)), (windows(35, 40), Thresholds(orange: 50, red: 25)),
+        ])
+        #expect(reading.part(.both).values == [.init(left: 30, level: .normal), .init(left: 40, level: .warning)])
+        #expect(reading.part(.fiveHour).values.map(\.left) == [30])
+        #expect(reading.part(.week).values.map(\.left) == [40])
+    }
+
+    @Test func plansWithoutAFiveHourLimit() {
+        let reading = MenuBarReading(provider: .codex, accounts: [(windows(nil, 36), Thresholds(orange: 20, red: 10))])
+        #expect(reading.part(.both).values.map(\.left) == [36])
+        #expect(!reading.description.contains("5"))
+    }
+
+    @Test func descriptionHasALinePerProviderAndTheNewVersion() {
+        let claude = MenuBarReading(provider: .claude, accounts: [(windows(73, 60), Thresholds(orange: 20, red: 10))])
+        let codex = MenuBarReading(provider: .codex, accounts: [([], Thresholds(orange: 20, red: 10))])
+        let lines = MenuBarReading.description([claude, codex], newVersion: "Glance 0.6").split(separator: "\n")
+        #expect(lines.count == 3)
+        #expect(lines[0].contains("73") && lines[0].contains("60"))
+        #expect(lines[2].hasPrefix("Glance 0.6"))
+        #expect(MenuBarReading.description([], newVersion: nil) == "Glance")
+    }
 }

@@ -5,26 +5,24 @@ struct NotificationsPane: View {
         @Bindable var settings = AppSettings.shared
         VStack(alignment: .leading, spacing: 8) {
 
-            SettingsSection(title: tr("Umbrales", "Thresholds")) {
+            SettingsSection(title: tr("Umbrales", "Thresholds"),
+                            footer: tr("Una cuenta puede tener los suyos, en Cuentas.", "An account can have its own, in Accounts.")) {
                 SettingsRow(title: tr("Naranja", "Orange"),
-                            detail: tr("La barra se pone naranja cuando queda un \(settings.alertRemaining) %. Notificarme al llegar.",
-                                       "The bar turns orange at \(settings.alertRemaining) % left. Notify me when it gets there."),
+                            detail: tr("La barra se pone naranja cuando queda un \(settings.thresholds.orange) %. Notificarme al llegar.",
+                                       "The bar turns orange at \(settings.thresholds.orange) % left. Notify me when it gets there."),
                             symbol: "exclamationmark.triangle", color: .orange) {
                     VStack(alignment: .trailing, spacing: 6) {
                         Toggle("", isOn: $settings.lowAlerts).labelsHidden()
-                        ThresholdSlider(value: $settings.alertRemaining,
-                                        range: (AppSettings.alertChoices.min() ?? 10)...(AppSettings.alertChoices.max() ?? 50),
-                                        tint: .orange)
+                        ThresholdSlider(value: $settings.thresholds.orange, range: Thresholds.orangeRange, tint: .orange)
                     }
                 }
                 SettingsRow(title: tr("Rojo", "Red"),
-                            detail: tr("La barra se pone roja cuando queda un \(settings.redRemaining) %. Notificarme al llegar.",
-                                       "The bar turns red at \(settings.redRemaining) % left. Notify me when it gets there."),
+                            detail: tr("La barra se pone roja cuando queda un \(settings.thresholds.red) %. Notificarme al llegar.",
+                                       "The bar turns red at \(settings.thresholds.red) % left. Notify me when it gets there."),
                             symbol: "exclamationmark.octagon", color: .red) {
                     VStack(alignment: .trailing, spacing: 6) {
                         Toggle("", isOn: $settings.redAlerts).labelsHidden()
-                        let reds = AppSettings.redChoices(forOrange: settings.alertRemaining)
-                        ThresholdSlider(value: $settings.redRemaining, range: (reds.min() ?? 5)...(reds.max() ?? 5), tint: .red)
+                        ThresholdSlider(value: $settings.thresholds.red, range: settings.thresholds.redRange, tint: .red)
                     }
                 }
             }

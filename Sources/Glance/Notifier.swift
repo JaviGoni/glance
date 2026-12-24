@@ -6,7 +6,7 @@ import UserNotifications
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
-    /// "<account id>|<window label>|<reset hour>", so a new window cycle can notify again.
+    /// "<account id>|<limit id>|<reset hour>", so a new window cycle can notify again.
     private var sent: [String]
     private let settings = AppSettings.shared
 
@@ -30,10 +30,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func check(_ account: AccountConfig, name: String, windows: [UsageWindow]) {
         let center = UNUserNotificationCenter.current()
         let title = "\(account.provider.title) · \(name)"
+        let thresholds = settings.thresholds(for: account)
 
         for window in windows {
-            let resetID = "reset|\(account.id)|\(window.label)"
-            let isLow = window.remainingPercent <= Double(settings.alertRemaining)
+            let resetID = "\(Self.resetPrefix)\(account.id)|\(window.id)"
+            let isLow = thresholds.level(left: window.remainingPercent) != .normal
             guard !account.muted, isLow else {
                 // Only a window that ran low gets a reset alert; one already scheduled stays unless silenced.
                 if account.muted || !settings.resetAlerts {
@@ -43,10 +44,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             }
 
             let cycle = window.resetsAt.map { String(Int(($0.timeIntervalSince1970 / 3600).rounded())) } ?? "-"
-            let key = "\(account.id)|\(window.label)|\(cycle)"
+            let key = "\(account.id)|\(window.id)|\(cycle)"
             let redKey = "red|\(key)"
-            let due = Self.lowAlert(left: window.remainingPercent, orange: settings.lowAlerts ? settings.alertRemaining : nil,
-                                    red: settings.redAlerts ? settings.redRemaining : nil,
+            let due = Self.lowAlert(left: window.remainingPercent, orange: settings.lowAlerts ? thresholds.orange : nil,
+                                    red: settings.redAlerts ? thresholds.red : nil,
                                     orangeSent: Self.wasSent(key, in: sent), redSent: Self.wasSent(redKey, in: sent))
             let left = Int(window.remainingPercent.rounded())
             let resetText = window.resetsAt.map { tr(". Se reinicia \(UsageWindow.formatReset($0)).", ". Resets \(UsageWindow.formatReset($0)).") } ?? "."
@@ -55,21 +56,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             if due == .critical {
                 sent += [redKey, key]
                 send(redKey, title: title,
-                     body: tr("Casi sin margen: te queda un \(left)% \(Self.limitName(window.label))",
-                              "Almost out: \(left)% left \(Self.limitName(window.label))") + resetText)
+                     body: tr("Casi sin margen: te queda un \(left)% \(Self.limitName(window))",
+                              "Almost out: \(left)% left \(Self.limitName(window))") + resetText)
             }
             // Orange (once per cycle).
             if due == .warning {
                 sent.append(key)
                 send(key, title: title,
-                     body: tr("Te queda un \(left)% \(Self.limitName(window.label))", "You have \(left)% left \(Self.limitName(window.label))") + resetText)
+                     body: tr("Te queda un \(left)% \(Self.limitName(window))", "You have \(left)% left \(Self.limitName(window))") + resetText)
             }
 
             if settings.resetAlerts, let reset = window.resetsAt, reset > Date() {
                 // Same identifier replaces any earlier schedule for this window.
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(reset.timeIntervalSinceNow, 1), repeats: false)
                 send(resetID, title: title,
-                     body: tr("Vuelves a tener el 100 % \(Self.limitName(window.label))", "You're back to 100 % \(Self.limitName(window.label))"),
+                     body: tr("Vuelves a tener el 100 % \(Self.limitName(window))", "You're back to 100 % \(Self.limitName(window))"),
                      trigger: trigger)
             } else {
                 center.removePendingNotificationRequests(withIdentifiers: [resetID])
@@ -77,6 +78,28 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         sent = Array(sent.suffix(200))
         UserDefaults.standard.set(sent, forKey: DefaultsKey.notified)
+    }
+
+    private nonisolated static let resetPrefix = "reset|"
+
+    /// Cancels scheduled reset alerts except those of these accounts, given with the limits each has.
+    func cancelResets(except accounts: [UUID: [String]]) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let scheduled = await center.pendingNotificationRequests().map(\.identifier)
+            let unwanted = Self.unwantedResets(scheduled, accounts: accounts)
+            if !unwanted.isEmpty { center.removePendingNotificationRequests(withIdentifiers: unwanted) }
+        }
+    }
+
+    /// An account without limits hasn't been read yet, so all of its alerts stay.
+    nonisolated static func unwantedResets(_ scheduled: [String], accounts: [UUID: [String]]) -> [String] {
+        scheduled.filter { id in
+            guard id.hasPrefix(resetPrefix) else { return false }
+            let parts = id.split(separator: "|", maxSplits: 2).map(String.init)
+            guard parts.count == 3, let account = UUID(uuidString: parts[1]), let limits = accounts[account] else { return true }
+            return !limits.isEmpty && !limits.contains(parts[2])
+        }
     }
 
     /// Which low-usage alert to send now, if any. `orange` and `red` are the % left that trigger each
@@ -177,25 +200,25 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard left > 0, left <= horizon else { return }
 
         // Cooldown by elapsed time, not by reset time, which can shift slightly between readings.
-        let key = "\(account.id)|\(window.label)"
+        let key = "\(account.id)|\(window.id)"
         var lastSent = UserDefaults.standard.dictionary(forKey: DefaultsKey.paceSent) as? [String: Double] ?? [:]
         if let last = lastSent[key], Date().timeIntervalSince1970 - last < length { return }
         lastSent[key] = Date().timeIntervalSince1970
         UserDefaults.standard.set(lastSent, forKey: DefaultsKey.paceSent)
 
         let duration = UsageWindow.durationFormatter.string(from: left) ?? ""
-        let limit = window.label == UsageWindow.weekLabel
+        let limit = window.isWeek
             ? tr("el límite semanal", "the weekly limit")
-            : window.label == UsageWindow.fiveHourLabel ? tr("las 5 horas", "the 5-hour limit") : window.label
+            : window.isFiveHour ? tr("las 5 horas", "the 5-hour limit") : window.label
         send("pace|\(key)", title: "\(account.provider.title) · \(name)",
              body: tr("A este ritmo te quedas sin \(limit) en \(duration)", "At this pace you'll run out of \(limit) in \(duration)"))
     }
 
     /// "de las 5 horas" / "del límite semanal" (English: "of the 5-hour limit" / "of the weekly limit").
-    private static func limitName(_ label: String) -> String {
-        if label == UsageWindow.weekLabel { return tr("del límite semanal", "of the weekly limit") }
-        if label == UsageWindow.fiveHourLabel { return tr("de las \(label)", "of the 5-hour limit") }
-        return tr("de \(label)", "of the \(label) limit")
+    private static func limitName(_ window: UsageWindow) -> String {
+        if window.isWeek { return tr("del límite semanal", "of the weekly limit") }
+        if window.isFiveHour { return tr("de las 5 horas", "of the 5-hour limit") }
+        return tr("de \(window.label)", "of the \(window.label) limit")
     }
 
     static let openPanelRequest = Notification.Name("GlanceOpenPanel")

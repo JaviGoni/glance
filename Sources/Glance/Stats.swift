@@ -27,7 +27,7 @@ struct ModelTokens: Sendable {
         cacheWrite += hour.cacheWrite
         cacheWrite1h += hour.cacheWrite1h
         cacheRead += hour.cacheRead
-        if hour.longPrompt == true, let rule = ClaudePrices.longPrompt(for: model) {
+        if hour.longPrompt, let rule = ClaudePrices.longPrompt(for: model) {
             let usual = ModelTokens(model: model, input: hour.input, output: hour.output, cacheWrite: hour.cacheWrite,
                                     cacheWrite1h: hour.cacheWrite1h, cacheRead: hour.cacheRead).estimatedCost ?? 0
             longPromptSurcharge += usual * (rule.multiplier - 1)

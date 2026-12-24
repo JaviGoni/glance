@@ -65,27 +65,11 @@ enum StatsModule: String, CaseIterable, Identifiable {
 @Observable
 final class AppSettings {
     static let shared = AppSettings()
-    /// Orange threshold (also the low-usage alert): what's left, from 50 % down to 10 %.
-    static let alertChoices = [50, 40, 30, 25, 20, 15, 10]
 
-    /// Red threshold choices for a given orange one: multiples of 5 from 5 % up to half of the
-    /// orange rounded down to 5 (25 % → 10 % or 5 %), so red is always below orange.
-    static func redChoices(forOrange orange: Int) -> [Int] {
-        let top = max(5, (orange / 2) / 5 * 5)
-        return Array(stride(from: top, through: 5, by: -5))
-    }
-
-    /// Notify when little is left in a window…
+    /// What's left when a limit turns orange and red, for accounts without their own.
+    var thresholds: Thresholds { didSet { save() } }
+    /// Notify when a window reaches the orange threshold.
     var lowAlerts: Bool { didSet { save() } }
-    /// …that is, this much (%) or less.
-    var alertRemaining: Int {
-        didSet {
-            if let top = Self.redChoices(forOrange: alertRemaining).first, redRemaining > top { redRemaining = top }
-            save()
-        }
-    }
-    /// Red bar color when this much (%) or less is left; always below `alertRemaining`.
-    var redRemaining: Int { didSet { save() } }
     /// Notify when a window reaches the red threshold.
     var redAlerts: Bool { didSet { save() } }
     /// Providers kept configured but hidden from the panel, the menu bar and notifications.
@@ -130,12 +114,8 @@ final class AppSettings {
     private init() {
         let d = UserDefaults.standard
         lowAlerts = d.object(forKey: DefaultsKey.lowAlerts) as? Bool ?? true
-        let orange = d.object(forKey: DefaultsKey.alertRemaining) as? Int ?? 20
-        let orangeValue = Self.alertChoices.contains(orange) ? orange : 10 // 5 % is no longer an orange choice
-        alertRemaining = orangeValue
-        let red = d.object(forKey: DefaultsKey.redRemaining) as? Int ?? 10
-        let reds = Self.redChoices(forOrange: orangeValue)
-        redRemaining = reds.contains(red) ? red : reds[0]
+        thresholds = Thresholds(orange: d.object(forKey: DefaultsKey.alertRemaining) as? Int ?? 20,
+                                red: d.object(forKey: DefaultsKey.redRemaining) as? Int ?? 10)
         showWeekHistory = d.object(forKey: DefaultsKey.showWeekHistory) as? Bool ?? true
         redAlerts = d.object(forKey: DefaultsKey.redAlerts) as? Bool ?? true
         resetDisplay = ResetDisplay(rawValue: d.string(forKey: DefaultsKey.resetDisplay) ?? "") ?? .time
@@ -144,15 +124,10 @@ final class AppSettings {
         let order = (d.stringArray(forKey: DefaultsKey.providerOrder) ?? []).compactMap(Provider.init(rawValue:))
         providerOrder = order + Provider.allCases.filter { !order.contains($0) }
         connectionAlerts = d.object(forKey: DefaultsKey.connectionAlerts) as? Bool ?? true
-        if let hour = d.object(forKey: DefaultsKey.dailySummaryHour) as? Int {
-            dailySummaryHour = hour == 0 ? nil : hour // 0 stores "off"
-        } else {
-            dailySummaryHour = (d.object(forKey: DefaultsKey.dailySummary) as? Bool ?? true) ? 9 : nil
-        }
+        let hour = d.object(forKey: DefaultsKey.dailySummaryHour) as? Int ?? 9
+        dailySummaryHour = hour == 0 ? nil : hour // 0 stores "off"
         animateWhenWorking = d.object(forKey: DefaultsKey.animateWhenWorking) as? Bool ?? true
-        var modules = Set((d.stringArray(forKey: DefaultsKey.statsModules) ?? StatsModule.allCases.map(\.rawValue)).compactMap(StatsModule.init(rawValue:)))
-        if d.integer(forKey: DefaultsKey.statsModulesVersion) < 2 { modules.formUnion([.history, .extraCredits]) } // cards added in 0.3 start on
-        statsModules = modules
+        statsModules = Set((d.stringArray(forKey: DefaultsKey.statsModules) ?? StatsModule.allCases.map(\.rawValue)).compactMap(StatsModule.init(rawValue:)))
         historyDays = d.object(forKey: DefaultsKey.historyDays) as? Int == 30 ? 30 : 7
         hiddenProviders = Set((d.stringArray(forKey: DefaultsKey.hiddenProviders) ?? []).compactMap(Provider.init(rawValue:)))
         resetAlerts = d.object(forKey: DefaultsKey.resetAlerts) as? Bool ?? true
@@ -163,11 +138,13 @@ final class AppSettings {
         useLiquidGlass = d.object(forKey: DefaultsKey.useLiquidGlass) as? Bool ?? true
     }
 
+    func thresholds(for account: AccountConfig) -> Thresholds { account.thresholds ?? thresholds }
+
     private func save() {
         let d = UserDefaults.standard
         d.set(lowAlerts, forKey: DefaultsKey.lowAlerts)
-        d.set(alertRemaining, forKey: DefaultsKey.alertRemaining)
-        d.set(redRemaining, forKey: DefaultsKey.redRemaining)
+        d.set(thresholds.orange, forKey: DefaultsKey.alertRemaining)
+        d.set(thresholds.red, forKey: DefaultsKey.redRemaining)
         d.set(showWeekHistory, forKey: DefaultsKey.showWeekHistory)
         d.set(redAlerts, forKey: DefaultsKey.redAlerts)
         d.set(hiddenProviders.map(\.rawValue).sorted(), forKey: DefaultsKey.hiddenProviders)
@@ -179,7 +156,6 @@ final class AppSettings {
         d.set(dailySummaryHour ?? 0, forKey: DefaultsKey.dailySummaryHour)
         d.set(animateWhenWorking, forKey: DefaultsKey.animateWhenWorking)
         d.set(statsModules.map(\.rawValue).sorted(), forKey: DefaultsKey.statsModules)
-        d.set(2, forKey: DefaultsKey.statsModulesVersion)
         d.set(historyDays, forKey: DefaultsKey.historyDays)
         d.set(resetAlerts, forKey: DefaultsKey.resetAlerts)
         d.set(paceAlerts, forKey: DefaultsKey.paceAlerts)

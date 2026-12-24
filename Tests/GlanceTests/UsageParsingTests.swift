@@ -6,8 +6,8 @@ import Testing
 struct UsageParsingTests {
     @Test func claudeUsageLimits() throws {
         let parsed = ClaudeFetcher.parse(try Fixture.json("claude-usage.json"))
-        let labels = parsed.windows.map(\.label)
-        #expect(labels == [UsageWindow.fiveHourLabel, UsageWindow.weekLabel]) // internal codenames left out
+        let limits = parsed.windows.map(\.id)
+        #expect(limits == [UsageWindow.fiveHourID, UsageWindow.weekID]) // internal codenames left out
         #expect(parsed.windows[0].usedPercent == 52)
         #expect(parsed.windows[0].remainingPercent == 48)
         #expect(parsed.windows[0].windowSeconds == 18_000)
@@ -31,7 +31,7 @@ struct UsageParsingTests {
         CodexFetcher.apply(try Fixture.json("codex-usage.json"), to: &snap)
         #expect(snap.plan == "Team")
         #expect(snap.email == "persona@example.com")
-        #expect(snap.windows.map(\.label) == [UsageWindow.fiveHourLabel, UsageWindow.weekLabel])
+        #expect(snap.windows.map(\.id) == [UsageWindow.fiveHourID, UsageWindow.weekID])
         #expect(snap.windows[0].notStarted) // 0 % with a full window left = not started
         #expect(snap.windows[1].usedPercent == 36)
         #expect(snap.resetCredits == 3)
@@ -46,7 +46,7 @@ struct UsageParsingTests {
     @Test func codexWeeklyOnlyPlan() throws {
         var snap = AccountSnapshot()
         CodexFetcher.apply(try Fixture.json("codex-usage-weekly-only.json"), to: &snap)
-        #expect(snap.windows.map(\.label) == [UsageWindow.weekLabel])
+        #expect(snap.windows.map(\.id) == [UsageWindow.weekID])
         #expect(snap.windows[0].usedPercent == 64)
         #expect(snap.plan == "Business")
         #expect(snap.extraCredits?.enabled == false)

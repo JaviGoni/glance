@@ -14,7 +14,7 @@ final class UsageStore {
 
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var summaryLoop: Task<Void, Never>?
-    /// Recent readings per "<account id>|<window label>", for the pace forecast. In memory only:
+    /// Recent readings per "<account id>|<limit id>", for the pace forecast. In memory only:
     /// after a restart the forecast falls back to the window's average pace.
     @ObservationIgnored private var history: [String: [UsageSample]] = [:]
     @ObservationIgnored let weekHistory: WeekHistory
@@ -26,6 +26,7 @@ final class UsageStore {
     /// Accounts waiting to be retried after a passing problem: failures in a row and when.
     @ObservationIgnored private var retries: [UUID: (failures: Int, at: Date)] = [:]
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var lastRefresh = Date.distantPast
 
     typealias Fetch = @Sendable (AccountConfig, Bool) async -> AccountSnapshot
 
@@ -77,13 +78,13 @@ final class UsageStore {
         return accounts.filter { $0.provider == provider && $0.enabled }
     }
 
-    /// Lowest 5 h and weekly remaining % across a provider's accounts, for the menu bar label.
-    func headline(for provider: Provider) -> (short: Int?, week: Int?) {
-        let windows = accounts(for: provider).compactMap { snapshots[$0.id]?.windows }
-        func peak(_ pick: ([UsageWindow]) -> UsageWindow?) -> Int? {
-            windows.compactMap { pick($0)?.remainingPercent }.min().map { Int($0.rounded()) }
-        }
-        return (peak { $0.first { $0.label == UsageWindow.fiveHourLabel } }, peak { $0.first { $0.label == UsageWindow.weekLabel } })
+    /// What the menu bar says about a provider; nil when none of its accounts are visible.
+    func menuBarReading(for provider: Provider) -> MenuBarReading? {
+        let accounts = accounts(for: provider)
+        guard !accounts.isEmpty else { return nil }
+        return MenuBarReading(provider: provider, accounts: accounts.map {
+            (snapshots[$0.id]?.windows ?? [], AppSettings.shared.thresholds(for: $0))
+        })
     }
 
     /// Reads every visible account, except those still waiting out a retry delay; `force` (the
@@ -100,10 +101,25 @@ final class UsageStore {
             forceAgain = false
             await readAccounts(force: true)
         }
+        cancelUnwantedResetAlerts()
         notifier?.sendDailySummaryIfDue(lines: dailySummaryLines())
     }
 
+    /// The panel was opened: numbers more than a minute old are read again.
+    func refreshIfStale() async {
+        guard Date().timeIntervalSince(lastRefresh) > 60 else { return }
+        await refresh()
+    }
+
+    /// Cancels "your limit is back" alerts of accounts that are now off, hidden or muted.
+    func cancelUnwantedResetAlerts() {
+        let active = Provider.allCases.flatMap { accounts(for: $0) }.filter { !$0.muted }
+        let limits = active.map { ($0.id, (snapshots[$0.id]?.windows ?? []).map(\.id)) }
+        notifier?.cancelResets(except: Dictionary(limits) { first, _ in first })
+    }
+
     private func readAccounts(force: Bool) async {
+        lastRefresh = Date()
         let now = Date()
         let targets = accounts.filter {
             $0.enabled && !AppSettings.shared.hiddenProviders.contains($0.provider)
@@ -169,12 +185,12 @@ final class UsageStore {
 
     private func record(_ snap: AccountSnapshot, for id: UUID) {
         let now = Date()
-        if let week = snap.windows.first(where: { $0.label == UsageWindow.weekLabel }) {
-            weekHistory.record(accountID: id, weekUsed: week.usedPercent)
+        if let week = snap.windows.first(where: \.isWeek) {
+            weekHistory.record(accountID: id, weekUsed: week.usedPercent, resetsAt: week.resetsAt)
             if !snap.usageEvents.isEmpty { weekHistory.setEstimates(accountID: id, events: snap.usageEvents) }
         }
         for window in snap.windows {
-            let key = "\(id)|\(window.label)"
+            let key = "\(id)|\(window.id)"
             // Keep the last 2 h of the current cycle only (a reset starts a new cycle).
             var samples = (history[key] ?? []).filter {
                 now.timeIntervalSince($0.date) < 7200 && Self.sameCycle($0.resetsAt, window.resetsAt)
@@ -187,18 +203,12 @@ final class UsageStore {
     /// When the window runs out at the current pace, or `.lasts` if it reaches its reset first.
     /// Uses the last hour of readings when there are ≥ 10 min of them, else the average since the window started.
     func pace(for account: AccountConfig, window: UsageWindow) -> Pace? {
-        Pace.forecast(window: window, samples: history["\(account.id)|\(window.label)"] ?? [], now: Date())
+        Pace.forecast(window: window, samples: history["\(account.id)|\(window.id)"] ?? [], now: Date())
     }
 
     private static func sameCycle(_ a: Date?, _ b: Date?) -> Bool {
         guard let a, let b else { return a == nil && b == nil }
         return abs(a.timeIntervalSince(b)) < 120
-    }
-
-    /// Folders removed in earlier versions; automatic discovery skips them, adding one by hand clears it.
-    private var removedFolders: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: DefaultsKey.removedFolders) ?? []) }
-        set { UserDefaults.standard.set(newValue.sorted(), forKey: DefaultsKey.removedFolders) }
     }
 
     /// Moves an account up (-1) or down (+1) among the accounts of its provider; that order is the
@@ -216,7 +226,7 @@ final class UsageStore {
         AppSettings.shared.providerOrder.flatMap { provider -> [String] in
             let accounts = self.accounts(for: provider)
             return accounts.compactMap { account in
-                guard let week = snapshots[account.id]?.windows.first(where: { $0.label == UsageWindow.weekLabel }) else { return nil }
+                guard let week = snapshots[account.id]?.windows.first(where: { $0.isWeek }) else { return nil }
                 let left = Int(week.remainingPercent.rounded())
                 let days = weekHistory.lastSevenDays(accountID: account.id)
                 let yesterday = days.count >= 2 ? Int(days[days.count - 2].used.rounded()) : 0
@@ -227,12 +237,11 @@ final class UsageStore {
         }
     }
 
-    /// Adds `~/.claude*` and `~/.codex*` folders that look like config dirs and aren't tracked
-    /// (or removed by the user) yet.
+    /// Adds `~/.claude*` and `~/.codex*` folders that look like config dirs and aren't tracked yet.
     func discoverNewFolders() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let names = (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []
-        let known = Set(accounts.map { $0.url.standardizedFileURL.path }).union(removedFolders)
+        let known = Set(accounts.map { $0.url.standardizedFileURL.path })
         for name in names.sorted() {
             let url = home.appendingPathComponent(name)
             guard !known.contains(url.standardizedFileURL.path), let provider = Self.detectProvider(at: url) else { continue }
@@ -246,7 +255,6 @@ final class UsageStore {
               !accounts.contains(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) else { return false }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let path = url.path.hasPrefix(home) ? "~" + url.path.dropFirst(home.count) : url.path
-        removedFolders.remove(url.standardizedFileURL.path)
         accounts.append(AccountConfig(provider: provider, path: path))
         Task { await refresh() }
         return true

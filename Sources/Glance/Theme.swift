@@ -21,7 +21,6 @@ enum DefaultsKey {
     static let coloredMenuBar = "coloredMenuBar"
     static let compactPanel = "compactPanel"
     static let connectionAlerts = "connectionAlerts"
-    static let dailySummary = "dailySummary"
     static let dailySummaryHour = "dailySummaryHour"
     static let hiddenProviders = "hiddenProviders"
     static let historyDays = "historyDays"
@@ -36,7 +35,6 @@ enum DefaultsKey {
     static let shortcut = "shortcut"
     static let showWeekHistory = "showWeekHistory"
     static let statsModules = "statsModules"
-    static let statsModulesVersion = "statsModulesVersion"
     static let updateAlerts = "updateAlerts"
     static let useLiquidGlass = "useLiquidGlass"
 
@@ -47,7 +45,6 @@ enum DefaultsKey {
     static let lastSeenVersion = "lastSeenVersion"
     static let notified = "notified.v1"
     static let paceSent = "paceSent.v1"
-    static let removedFolders = "removedFolders.v1"
     static let sessionEndSent = "sessionEndSent.v1"
     static let updateNotified = "updateNotified.v1"
     static let welcomeShown = "welcomeShown"

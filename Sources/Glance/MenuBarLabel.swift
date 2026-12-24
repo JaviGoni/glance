@@ -83,7 +83,7 @@ final class MenuBarLabelRenderer {
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
             }
             if label.hasUpdate {
-                Image(systemName: "arrow.down.to.line.circle.fill")
+                Image(systemName: UpdateRelease.symbol)
                     .font(.system(size: 13, weight: .medium))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(base)

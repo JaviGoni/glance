@@ -87,12 +87,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.start()
         workMonitor.onChange = { [weak self] _ in self?.updateSpin() }
         observeAnimationSetting()
-        observeWorkFolders()
+        observeAccounts()
 
         NotificationCenter.default.addObserver(forName: Notifier.openPanelRequest, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.panel.isVisible, let button = self.statusItem.button else { return }
-                self.panel.show(below: button)
+                guard let self, !self.panel.isVisible else { return }
+                self.showPanel()
             }
         }
         // First launch: welcome screen instead of What's New (both would be too much at once).
@@ -135,15 +135,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// New accounts or a provider shown/hidden: the monitor watches the new set of log folders.
-    private func observeWorkFolders() {
+    /// Accounts changed or a provider was shown or hidden: the monitor watches the new set of log
+    /// folders, and alerts already scheduled for what's now off are cancelled.
+    private func observeAccounts() {
         withObservationTracking {
             _ = store.accounts
             _ = settings.hiddenProviders
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.workMonitor.foldersChanged()
-                self?.observeWorkFolders()
+                self?.store.cancelUnwantedResetAlerts()
+                self?.observeAccounts()
             }
         }
     }
@@ -184,9 +186,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tooltip?.hide()
         if panel.isVisible {
             panel.dismiss()
-        } else if Date().timeIntervalSince(panel.lastDismissed) > 0.3, let button = statusItem.button {
-            panel.show(below: button)
+        } else if Date().timeIntervalSince(panel.lastDismissed) > 0.3 {
+            showPanel()
         }
+    }
+
+    private func showPanel() {
+        guard let button = statusItem.button else { return }
+        panel.show(below: button)
+        Task { await store.refreshIfStale() }
     }
 
     private func openAccounts() {
@@ -233,19 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in self?.updateLabel() }
             }
         }
-        let parts = settings.providerOrder.compactMap { provider -> MenuBarLabel.Part? in
-            guard !store.accounts(for: provider).isEmpty else { return nil }
-            // "94/68" = % left in the 5 h / weekly windows
-            let h = store.headline(for: provider)
-            let values = switch settings.menuBarMode {
-            case .both: [h.short, h.week]
-            case .fiveHour: [h.short]
-            case .week: [h.week]
-            }
-            // Plans without a 5-hour limit show just the weekly number instead of "–/36".
-            let present = values.compactMap { $0 }.map { MenuBarLabel.Value(left: $0, level: UsageWindow.level(Double(100 - $0))) }
-            return MenuBarLabel.Part(provider: provider, values: present)
-        }
+        let parts = menuBarReadings.map { $0.part(settings.menuBarMode) }
         // VoiceOver reads what each number is; sighted users get the same text from `tooltip`.
         let description = labelDescription()
         if button.accessibilityLabel() != description { button.setAccessibilityLabel(description) }
@@ -264,27 +260,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// One line per visible provider with both windows spelled out (whatever the menu bar shows).
+    private var menuBarReadings: [MenuBarReading] { settings.providerOrder.compactMap(store.menuBarReading) }
+
     private func labelDescription() -> String {
-        var lines = settings.providerOrder.compactMap { provider -> String? in
-            guard !store.accounts(for: provider).isEmpty else { return nil }
-            let h = store.headline(for: provider)
-            switch (h.short, h.week) {
-            case let (short?, week?):
-                return tr("\(provider.title): te queda un \(short) % de las 5 horas y un \(week) % de la semana",
-                          "\(provider.title): \(short) % of the 5 hours and \(week) % of the week left")
-            case let (nil, week?):
-                return tr("\(provider.title): te queda un \(week) % de la semana", "\(provider.title): \(week) % of the week left")
-            case let (short?, nil):
-                return tr("\(provider.title): te queda un \(short) % de las 5 horas", "\(provider.title): \(short) % of the 5 hours left")
-            default:
-                return tr("\(provider.title): sin datos todavía", "\(provider.title): no data yet")
-            }
-        }
-        if let release = Updater.shared.available {
-            let name = release.title(currentVersion: appShortVersion)
-            lines.append(tr("\(name) disponible", "\(name) available"))
-        }
-        return lines.isEmpty ? "Glance" : lines.joined(separator: "\n")
+        MenuBarReading.description(menuBarReadings,
+                                   newVersion: Updater.shared.available?.title(currentVersion: appShortVersion))
     }
 }

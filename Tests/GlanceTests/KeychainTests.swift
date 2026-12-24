@@ -21,7 +21,7 @@ struct KeychainTests {
         var old = session("old", expires: 1000)
         old["subscriptionType"] = "max"
         let current = try text(["claudeAiOauth": old, "mcpOAuth": ["linear": ["accessToken": "keep/me"]]])
-        let root = try json(ClaudeFetcher.updatedCLI(current, with: session("new", expires: 2000)))
+        let root = try json(ClaudeSession.updatedCLI(current, with: session("new", expires: 2000)))
         let saved = try #require(root["claudeAiOauth"] as? [String: Any])
         #expect(saved["accessToken"] as? String == "new")
         #expect(saved["subscriptionType"] as? String == "max")
@@ -30,8 +30,8 @@ struct KeychainTests {
 
     @Test func aNewerSessionOfTheCLIStays() throws {
         let current = try text(["claudeAiOauth": session("cli", expires: 3000)])
-        #expect(ClaudeFetcher.updatedCLI(current, with: session("glance", expires: 2000)) == nil)
-        #expect(ClaudeFetcher.updatedCLI("not json", with: session("glance", expires: 2000)) == nil)
+        #expect(ClaudeSession.updatedCLI(current, with: session("glance", expires: 2000)) == nil)
+        #expect(ClaudeSession.updatedCLI("not json", with: session("glance", expires: 2000)) == nil)
     }
 
     @Test func tooLongIsNeverSent() {

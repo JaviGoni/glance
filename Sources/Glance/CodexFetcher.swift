@@ -89,13 +89,14 @@ enum CodexFetcher {
             snap.resetCredits = (resets["available_count"] as? NSNumber)?.intValue
             snap.usableResetCredits = (resets["applicable_available_count"] as? NSNumber)?.intValue
         }
-        snap.windows = [("primary_window", UsageWindow.fiveHourLabel), ("secondary_window", UsageWindow.weekLabel)].compactMap { key, fallback in
+        snap.windows = [("primary_window", 18_000.0), ("secondary_window", 604_800.0)].compactMap { key, usual in
             guard let w = limits?[key] as? [String: Any], let used = Support.double(w["used_percent"]) else { return nil }
             let seconds = Support.double(w["limit_window_seconds"])
             // An unused window always reports a full window left ("resets in 5 h" from now).
             let resetAfter = Support.double(w["reset_after_seconds"])
             let notStarted = used == 0 && resetAfter != nil && seconds != nil && resetAfter! >= seconds! - 60
-            return UsageWindow(label: seconds.map(label(forSeconds:)) ?? fallback,
+            let limit = limit(forSeconds: seconds ?? usual)
+            return UsageWindow(id: limit.id, label: limit.label,
                                usedPercent: used,
                                resetsAt: Support.double(w["reset_at"]).map { Date(timeIntervalSince1970: $0) },
                                notStarted: notStarted,
@@ -113,7 +114,8 @@ enum CodexFetcher {
                 let rolledOver = reset.map { $0 < Date() } ?? false
                 if rolledOver { used = 0 }
                 let minutes = Support.double(w["window_minutes"]) ?? 0
-                return UsageWindow(label: label(forSeconds: minutes * 60), usedPercent: used, resetsAt: reset,
+                let limit = limit(forSeconds: minutes * 60)
+                return UsageWindow(id: limit.id, label: limit.label, usedPercent: used, resetsAt: reset,
                                    notStarted: rolledOver, windowSeconds: minutes > 0 ? minutes * 60 : nil)
             }
             if !windows.isEmpty { return (windows, Support.parseISODate(line["timestamp"])) }
@@ -121,12 +123,15 @@ enum CodexFetcher {
         return nil
     }
 
-    private static func label(forSeconds seconds: Double) -> String {
-        switch seconds {
-        case 604_800: UsageWindow.weekLabel
-        case ..<86_400 where Int((seconds / 3600).rounded()) == 1: tr("1 hora", "1 hour")
-        case ..<86_400: tr("\(Int((seconds / 3600).rounded())) horas", "\(Int((seconds / 3600).rounded())) hours")
-        default: "\(Int((seconds / 86_400).rounded())) d"
+    private static func limit(forSeconds seconds: Double) -> (id: String, label: String) {
+        let hours = Int((seconds / 3600).rounded())
+        let id = "\(hours)h"
+        switch hours {
+        case 5: return (UsageWindow.fiveHourID, UsageWindow.fiveHourLabel)
+        case 168: return (UsageWindow.weekID, UsageWindow.weekLabel)
+        case 1: return (id, tr("1 hora", "1 hour"))
+        case ..<24: return (id, tr("\(hours) horas", "\(hours) hours"))
+        default: return (id, "\(Int((seconds / 86_400).rounded())) d")
         }
     }
 }

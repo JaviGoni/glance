@@ -33,7 +33,7 @@ private struct UpdateButton: View {
             let name = release.title(currentVersion: appShortVersion)
             if case let .downloading(fraction) = updater.phase {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.down.circle.fill").frame(width: MenuButton.iconWidth)
+                    Image(systemName: UpdateRelease.symbol).frame(width: MenuButton.iconWidth)
                     Text(tr("Descargando \(name)", "Downloading \(name)"))
                         .fixedSize()
                     ProgressView(value: fraction)
@@ -51,7 +51,7 @@ private struct UpdateButton: View {
                 .padding(.vertical, 4)
                 .padding(.horizontal, 6)
             } else {
-                MenuButton(title: tr("Instalar \(name)", "Install \(name)"), symbol: "arrow.down.circle.fill", style: style) {
+                MenuButton(title: tr("Instalar \(name)", "Install \(name)"), symbol: UpdateRelease.symbol, style: style) {
                     Task { await updater.install() }
                 }
                 .fontWeight(.semibold)

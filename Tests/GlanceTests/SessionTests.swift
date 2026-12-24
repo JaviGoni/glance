@@ -4,38 +4,38 @@ import Testing
 
 /// Which copy of Claude's session is used, and when Glance warns that it's about to end.
 struct SessionTests {
-    private func copy(_ refresh: String, hours: Double, cli: Bool = false) -> ClaudeFetcher.StoredCredentials {
+    private func copy(_ refresh: String, hours: Double, cli: Bool = false) -> ClaudeSession.StoredCredentials {
         let expires = (Date().timeIntervalSince1970 + hours * 3600) * 1000
         return .init(service: cli ? "test" : nil, ownURL: URL(fileURLWithPath: "/dev/null"),
                      root: ["claudeAiOauth": ["refreshToken": refresh, "expiresAt": expires, "refreshTokenExpiresAt": expires]])
     }
 
     @Test func freshestCopyWins() throws {
-        let best = try #require(ClaudeFetcher.freshest([copy("old", hours: 1), copy("new", hours: 8, cli: true)], rejected: []))
+        let best = try #require(ClaudeSession.freshest([copy("old", hours: 1), copy("new", hours: 8, cli: true)], rejected: []))
         #expect(best.refreshToken == "new")
         #expect(!best.isOwnCopy)
     }
 
     @Test func rejectedSessionWaitsForANewLogin() throws {
-        let dead: Set = [ClaudeFetcher.sessionID("dead")]
+        let dead: Set = [ClaudeSession.sessionID("dead")]
         // Signed out, the CLI leaves an empty token behind: nothing to try.
         let signedOut = copy("", hours: -5000, cli: true)
-        #expect(ClaudeFetcher.freshest([copy("dead", hours: -1), signedOut], rejected: dead) == nil)
+        #expect(ClaudeSession.freshest([copy("dead", hours: -1), signedOut], rejected: dead) == nil)
         // After /login the new session is used, and Glance still knows where the CLI keeps it.
-        let best = try #require(ClaudeFetcher.freshest([copy("dead", hours: -1), copy("login", hours: 8, cli: true)], rejected: dead))
+        let best = try #require(ClaudeSession.freshest([copy("dead", hours: -1), copy("login", hours: 8, cli: true)], rejected: dead))
         #expect(best.refreshToken == "login")
         #expect(best.service == "test")
     }
 
     @Test func anotherCopyIsTriedWhenTheFreshestWasRejected() throws {
-        let best = try #require(ClaudeFetcher.freshest([copy("dead", hours: -1), copy("other", hours: -2, cli: true)],
-                                                       rejected: [ClaudeFetcher.sessionID("dead")]))
+        let best = try #require(ClaudeSession.freshest([copy("dead", hours: -1), copy("other", hours: -2, cli: true)],
+                                                       rejected: [ClaudeSession.sessionID("dead")]))
         #expect(best.refreshToken == "other")
     }
 
     @Test func sessionEndIsOptional() {
         #expect(copy("a", hours: 2).sessionEndsAt != nil)
-        #expect(ClaudeFetcher.StoredCredentials(ownURL: URL(fileURLWithPath: "/dev/null"), root: [:]).sessionEndsAt == nil)
+        #expect(ClaudeSession.StoredCredentials(ownURL: URL(fileURLWithPath: "/dev/null"), root: [:]).sessionEndsAt == nil)
     }
 
     @Test func warnsOnceDuringTheLastDay() {

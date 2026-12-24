@@ -20,7 +20,7 @@ struct StoreTests {
 
     private func reading(_ used: Double, at: TimeInterval, log: Bool = false) -> AccountSnapshot {
         var snap = AccountSnapshot()
-        snap.windows = [UsageWindow(label: UsageWindow.weekLabel, usedPercent: used, windowSeconds: 604_800)]
+        snap.windows = [UsageWindow(id: UsageWindow.weekID, label: UsageWindow.weekLabel, usedPercent: used, windowSeconds: 604_800)]
         snap.updatedAt = Date(timeIntervalSince1970: at)
         snap.isFromLog = log
         return snap
@@ -81,6 +81,14 @@ struct StoreTests {
         #expect(await script.forced == [false, true])
         #expect(!store.isRefreshing)
     }
+
+    @Test func openingThePanelDoesNotRepeatARecentRefresh() async {
+        let script = Script([reading(1, at: 1)])
+        let store = store(script)
+        await store.refreshIfStale()
+        await store.refreshIfStale()
+        #expect(await script.forced == [false])
+    }
 }
 
 /// Which low-usage alert goes out, and that it goes out once.
@@ -106,10 +114,25 @@ struct AlertTests {
 
     /// A reset at 12:30 can be read as 12:29:59 or 12:30:00, which round to different hours.
     @Test func theSameCycleCountsOnceEvenIfItsHourRoundsDifferently() {
-        #expect(Notifier.wasSent("a|5 horas|1001", in: ["a|5 horas|1000"]))
-        #expect(!Notifier.wasSent("a|5 horas|1005", in: ["a|5 horas|1000"])) // next cycle
-        #expect(!Notifier.wasSent("b|5 horas|1000", in: ["a|5 horas|1000"]))
-        #expect(!Notifier.wasSent("red|a|5 horas|1000", in: ["a|5 horas|1000"]))
-        #expect(Notifier.wasSent("a|Semana|-", in: ["a|Semana|-"]))
+        #expect(Notifier.wasSent("a|5h|1001", in: ["a|5h|1000"]))
+        #expect(!Notifier.wasSent("a|5h|1005", in: ["a|5h|1000"])) // next cycle
+        #expect(!Notifier.wasSent("b|5h|1000", in: ["a|5h|1000"]))
+        #expect(!Notifier.wasSent("red|a|5h|1000", in: ["a|5h|1000"]))
+        #expect(Notifier.wasSent("a|week|-", in: ["a|week|-"]))
+    }
+
+    /// Alerts scheduled for accounts that are off, hidden or muted, or for limits that are gone.
+    @Test func unwantedResetAlerts() {
+        let on = UUID(), unread = UUID(), off = UUID()
+        let scheduled = ["reset|\(on)|5h", "reset|\(on)|5 horas", "reset|\(unread)|week", "reset|\(off)|5h", "update"]
+        #expect(Notifier.unwantedResets(scheduled, accounts: [on: ["5h", "week"], unread: []])
+                == ["reset|\(on)|5 horas", "reset|\(off)|5h"])
+    }
+
+    @Test func accountsKeepTheirThresholds() throws {
+        var account = AccountConfig(provider: .claude, path: "~/.claude")
+        #expect(try JSONDecoder().decode(AccountConfig.self, from: JSONEncoder().encode(account)) == account)
+        account.thresholds = Thresholds(orange: 40, red: 15)
+        #expect(try JSONDecoder().decode(AccountConfig.self, from: JSONEncoder().encode(account)) == account)
     }
 }

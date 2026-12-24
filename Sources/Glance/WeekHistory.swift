@@ -1,33 +1,29 @@
 import Foundation
 
 /// Readings of each account's weekly limit, kept on disk for a month, to draw the daily charts.
-/// A day's usage is how much the weekly % rose during it; after a weekly reset the new value counts as-is.
+/// A day's usage is how much the weekly % rose during it (see `WeeklyUse`).
 @MainActor
 final class WeekHistory {
-    private struct Sample: Codable {
-        var t: Double // seconds since 1970
-        var used: Double
-    }
-
-    private var samples: [String: [Sample]] = [:]
+    private var samples: [String: [WeeklyReading]] = [:]
     private let url: URL
 
     /// `url` is where readings are saved; tests pass a temporary file.
     init(url: URL = Support.privateFile("week-history.json")) {
         self.url = url
         if let data = try? Data(contentsOf: url),
-           let saved = try? JSONDecoder().decode([String: [Sample]].self, from: data) {
+           let saved = try? JSONDecoder().decode([String: [WeeklyReading]].self, from: data) {
             samples = saved
         }
     }
 
-    func record(accountID: UUID, weekUsed: Double) {
+    func record(accountID: UUID, weekUsed: Double, resetsAt: Date?) {
         let key = accountID.uuidString
         let now = Date().timeIntervalSince1970
         var list = samples[key] ?? []
         // Unchanged readings add nothing; keep one every 15 min so a day without use still shows up.
-        if let last = list.last, last.used == weekUsed, now - last.t < 900 { return }
-        list.append(Sample(t: now, used: weekUsed))
+        let reading = WeeklyReading(t: now, used: weekUsed, resetsAt: resetsAt?.timeIntervalSince1970)
+        if let last = list.last, last.used == weekUsed, now - last.t < 900, !WeeklyUse.isNewCycle(from: last, to: reading) { return }
+        list.append(reading)
         list.removeAll { now - $0.t > 31 * 86_400 } // a month, for the 30-day history in Estadísticas
         samples[key] = list
         // Accounts that are gone stop getting readings; forget them after the same month.
@@ -64,10 +60,8 @@ final class WeekHistory {
         var estimatedDays = Set<Date>()
 
         let list = samples[accountID.uuidString] ?? []
-        for (previous, current) in zip(list, list.dropFirst()) {
-            let delta = current.used >= previous.used ? current.used - previous.used : current.used
-            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: current.t))
-            totals[day, default: 0] += delta
+        for event in WeeklyUse.increases(list) {
+            totals[calendar.startOfDay(for: Date(timeIntervalSince1970: event.t)), default: 0] += event.percent
         }
         let firstReading = list.first?.t ?? Date().timeIntervalSince1970
         for event in estimates[accountID.uuidString] ?? [] where event.t < firstReading {

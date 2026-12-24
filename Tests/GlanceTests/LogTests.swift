@@ -28,7 +28,7 @@ struct LogTests {
         #expect(cwd == "/Users/persona/Proyectos/App")
         #expect(model == "gpt-6-luna")
         let weekly = records.compactMap { record -> Double? in
-            if case let .codexWeekly(_, used) = record { return used }
+            if case let .codexWeekly(reading) = record { return reading.used }
             return nil
         }
         #expect(weekly == [10, 12.5]) // the 10 080-minute window, not the 5-hour one
@@ -63,7 +63,7 @@ struct LogTests {
     }
 
     @Test func codexBackfillHandlesWeeklyReset() {
-        let events = Backfill.codexEvents([(t: 1, used: 10), (t: 2, used: 15), (t: 3, used: 2), (t: 4, used: 2)])
+        let events = WeeklyUse.increases([(1, 10), (2, 15), (3, 2), (4, 2)].map { WeeklyReading(t: $0.0, used: $0.1) })
         #expect(events == [UsageEvent(t: 2, percent: 5), UsageEvent(t: 3, percent: 2)]) // after a reset the new value counts
     }
 
@@ -108,5 +108,47 @@ struct LogTests {
         // A new index reads the saved state and doesn't parse the file again.
         let reopened = LogIndex(storeURL: root.appendingPathComponent("index.json"))
         #expect(await reopened.hourTokens(in: [root], since: since).count == 2)
+    }
+
+    private func message(_ id: String, output: Int) -> String {
+        #"{"timestamp":"2026-12-23T10:00:00.000Z","message":{"role":"assistant","id":"\#(id)","model":"claude-opus-5-6","usage":{"input_tokens":10,"output_tokens":\#(output),"cache_read_input_tokens":100}}}"# + "\n"
+    }
+
+    /// Claude Code writes a message several times while it streams; the last copy has all its output.
+    /// Read in pieces smaller than a line, and with the last copy arriving in a later update.
+    @Test(arguments: [7, 4_000_000]) func streamedMessageCountsItsFinalTokens(chunkSize: Int) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("glance-tests-\(UUID().uuidString)")
+        let file = root.appendingPathComponent("projects/demo/s.jsonl")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let all = Date(timeIntervalSince1970: 0)
+        let store = root.appendingPathComponent("index.json")
+        let first = message("a", output: 1) + message("a", output: 40) + message("b", output: 2)
+        try first.write(to: file, atomically: true, encoding: .utf8)
+        let index = LogIndex(storeURL: store, chunkSize: chunkSize)
+        await index.update([(.claude, root)])
+        #expect(await index.hourTokens(in: [root], since: all).map(\.output) == [42])
+
+        try (first + message("b", output: 60)).write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+        let reopened = LogIndex(storeURL: store, chunkSize: chunkSize) // it remembers the last message
+        await reopened.update([(.claude, root)])
+        let hour = try #require(await reopened.hourTokens(in: [root], since: all).first)
+        #expect(hour.output == 100)
+        #expect(hour.input == 20)
+        #expect(hour.cacheRead == 200)
+    }
+
+    @Test func weeklyCorrectionsAreNotResets() {
+        let day = 86_400.0, reset = 7 * 86_400.0
+        func used(_ readings: [(Double, Double, Double?)]) -> [Double] {
+            WeeklyUse.increases(readings.map { WeeklyReading(t: $0.0, used: $0.1, resetsAt: $0.2) }).map(\.percent)
+        }
+        #expect(used([(1, 40, reset), (2, 39, reset + 5), (3, 41, reset)]) == [1])
+        #expect(used([(1, 40, reset), (2, 5, reset), (3, 40, reset)]) == []) // an old number in between
+        #expect(used([(1, 40, nil), (2, 39, nil), (3, 41, nil)]) == [1])
+        #expect(used([(1, 10, reset), (2, 12, 2 * reset)]) == [12]) // a new week, already past the old %
+        #expect(used([(1, 40, reset), (2, 0, nil), (3, 3, 2 * reset)]) == [3])
+        #expect(used([(1, 40, reset), (2, 1, reset + 2 * day)]) == [1]) // Codex reset it early
     }
 }

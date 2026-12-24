@@ -2,6 +2,8 @@ import Foundation
 
 /// A Glance version published on GitHub Releases, ready to download.
 struct UpdateRelease: Equatable, Sendable {
+    /// The icon for "there's a new version", in the menu bar and the panel.
+    static let symbol = "arrow.down.to.line.circle.fill"
     static let repository = "JaviGoni/glance"
     static let latestURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let pageURL = URL(string: "https://github.com/\(repository)/releases/latest")!

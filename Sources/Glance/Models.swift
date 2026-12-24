@@ -42,6 +42,8 @@ struct AccountConfig: Codable, Identifiable, Hashable, Sendable {
     var enabled: Bool = true
     /// Shown in the panel but never notifies.
     var muted: Bool = false
+    /// Its own orange and red thresholds; nil follows the ones in Ajustes → Notificaciones.
+    var thresholds: Thresholds?
 
     init(provider: Provider, path: String) {
         self.provider = provider
@@ -56,16 +58,18 @@ struct AccountConfig: Codable, Identifiable, Hashable, Sendable {
         path = try c.decode(String.self, forKey: .path)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        thresholds = try c.decodeIfPresent(Thresholds.self, forKey: .thresholds)
     }
 
     var url: URL { URL(fileURLWithPath: (path as NSString).expandingTildeInPath) }
     var isDefaultFolder: Bool { url.standardizedFileURL == URL(fileURLWithPath: (provider.defaultPath as NSString).expandingTildeInPath).standardizedFileURL }
 }
 
-struct UsageWindow: Hashable, Sendable {
-    static let fiveHourLabel = tr("5 horas", "5 hours")
-    static let weekLabel = tr("Semana", "Week")
-
+struct UsageWindow: Hashable, Sendable, Identifiable {
+    /// Which limit it is, the same in every language: `fiveHourID`, `weekID`, or for any other one
+    /// the API's own key or its length. Alerts and forecasts are kept by this.
+    var id: String
+    /// What the panel calls it.
     var label: String
     var usedPercent: Double
     var resetsAt: Date?
@@ -76,6 +80,14 @@ struct UsageWindow: Hashable, Sendable {
 
     /// What's left to use, which is what the UI shows.
     var remainingPercent: Double { min(max(100 - usedPercent, 0), 100) }
+
+    static let fiveHourID = "5h"
+    static let weekID = "week"
+    static let fiveHourLabel = tr("5 horas", "5 hours")
+    static let weekLabel = tr("Semana", "Week")
+
+    var isFiveHour: Bool { id == Self.fiveHourID }
+    var isWeek: Bool { id == Self.weekID }
 
     static func formatTime(_ date: Date) -> String {
         let f = DateFormatter()
@@ -117,16 +129,6 @@ struct UsageWindow: Hashable, Sendable {
         f.maximumUnitCount = 2
         return f
     }()
-
-    /// Orange when what's left drops to the user's orange threshold, red at the (lower) red one.
-    @MainActor
-    static func level(_ usedPercent: Double) -> UsageLevel {
-        let left = min(max(100 - usedPercent, 0), 100)
-        let settings = AppSettings.shared
-        if left <= Double(settings.redRemaining) { return .critical }
-        if left <= Double(settings.alertRemaining) { return .warning }
-        return .normal
-    }
 }
 
 enum UsageLevel: Sendable {

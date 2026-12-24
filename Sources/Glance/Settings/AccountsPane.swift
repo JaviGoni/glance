@@ -138,8 +138,8 @@ struct ProviderAccountsCard: View {
     }
 }
 
-/// An account's own settings, one labelled row each: notifications and (with several accounts of
-/// the same provider) whether it shows.
+/// An account's own settings, one labelled row each: notifications, thresholds and (with several
+/// accounts of the same provider) whether it shows.
 struct AccountSettingRows: View {
     @Binding var account: AccountConfig
     let showsVisibility: Bool
@@ -155,6 +155,22 @@ struct AccountSettingRows: View {
             CardDivider()
             CardRow(title: tr("Notificaciones", "Notifications")) {
                 Toggle("", isOn: Binding(get: { !account.muted }, set: { account.muted = !$0 })).labelsHidden()
+            }
+            CardDivider()
+            CardRow(title: tr("Umbrales propios", "Its own thresholds")) {
+                Toggle("", isOn: Binding(
+                    get: { account.thresholds != nil },
+                    set: { account.thresholds = $0 ? AppSettings.shared.thresholds : nil }
+                )).labelsHidden()
+            }
+            if let thresholds = account.thresholds {
+                let own = Binding(get: { account.thresholds ?? thresholds }, set: { account.thresholds = $0 })
+                CardRow(title: tr("Naranja", "Orange")) {
+                    ThresholdSlider(value: own.orange, range: Thresholds.orangeRange, tint: .orange)
+                }
+                CardRow(title: tr("Rojo", "Red")) {
+                    ThresholdSlider(value: own.red, range: thresholds.redRange, tint: .red)
+                }
             }
         }
     }

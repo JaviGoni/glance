@@ -56,8 +56,8 @@ struct PriceTests {
         #expect(tokens.input == 2 * million)
     }
 
-    /// Two requests in the same hour, one on each side of the limit; and an index saved by an
-    /// earlier Glance reads that log again.
+    /// Two requests in the same hour, one on each side of the limit; and when the price
+    /// list changes the limit, that log is read again.
     @Test func indexKeepsLongPromptsApart() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("glance-tests-\(UUID().uuidString)")
         let file = root.appendingPathComponent("projects/demo/s.jsonl")
@@ -73,24 +73,22 @@ struct PriceTests {
         await index.update([(.claude, root)])
         let hours = await index.hourTokens(in: [root], since: all).sorted { $0.cacheRead < $1.cacheRead }
         #expect(hours.map(\.cacheRead) == [50_000, 150_000])
-        #expect(hours.map(\.longPrompt) == [nil, true])
+        #expect(hours.map(\.longPrompt) == [false, true])
 
-        // As saved by an earlier Glance: no limits and everything in one total.
+        // As saved with another price list: no limits and everything in one total.
         var old = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store)) as? [String: Any])
-        old["version"] = 3
-        old["longPromptLimits"] = nil
+        old["longPromptLimits"] = [String: Double]()
         var files = try #require(old["files"] as? [String: [String: Any]])
         for (path, state) in files {
             var hours = try #require(state["hours"] as? [String: [String: Any]])
-            for key in hours.keys { hours[key]?["longPrompt"] = nil }
+            for key in hours.keys { hours[key]?["longPrompt"] = false }
             files[path]?["hours"] = hours
         }
         old["files"] = files
         try JSONSerialization.data(withJSONObject: old).write(to: store)
         let reopened = LogIndex(storeURL: store)
-        #expect(await reopened.hourTokens(in: [root], since: all).count == 2)
-        #expect(await reopened.hourTokens(in: [root], since: all).allSatisfy { $0.longPrompt == nil })
+        #expect(await reopened.hourTokens(in: [root], since: all).map(\.longPrompt) == [false, false])
         await reopened.update([(.claude, root)])
-        #expect(await reopened.hourTokens(in: [root], since: all).compactMap(\.longPrompt) == [true])
+        #expect(await reopened.hourTokens(in: [root], since: all).filter(\.longPrompt).count == 1)
     }
 }

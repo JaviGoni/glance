@@ -24,7 +24,7 @@ enum Backfill {
         let index = LogIndex.shared
         await index.update([(.codex, dir)])
         let readings = await index.weeklyReadings(in: [dir], since: Date().addingTimeInterval(-LogIndex.horizon))
-        return codexEvents(readings.map { ($0.t, $0.used) })
+        return WeeklyUse.increases(readings)
     }
 
     /// Spreads `weekUsed` over the hours of the current weekly window by an approximate cost weight
@@ -39,14 +39,5 @@ enum Backfill {
         guard inWindow > 0 else { return [] }
         let ratio = weekUsed / inWindow
         return weighted.map { UsageEvent(t: $0.t, percent: $0.percent * ratio) }
-    }
-
-    /// Increases between consecutive weekly readings; after a weekly reset the new value counts as-is.
-    static func codexEvents(_ samples: [(t: Double, used: Double)]) -> [UsageEvent] {
-        let sorted = samples.sorted { $0.t < $1.t }
-        return zip(sorted, sorted.dropFirst()).compactMap { previous, current in
-            let delta = current.used >= previous.used ? current.used - previous.used : current.used
-            return delta > 0 ? UsageEvent(t: current.t, percent: delta) : nil
-        }
     }
 }

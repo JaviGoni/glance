@@ -55,14 +55,14 @@ struct AccountRow: View {
                 if snapshot == nil {
                     Text(tr("cargando…", "loading…")).font(.system(size: style.detailSize)).foregroundStyle(.tertiary)
                 }
-                ForEach(snapshot?.windows ?? [], id: \.label) { window in
-                    WindowRow(window: window, style: style)
+                ForEach(snapshot?.windows ?? []) { window in
+                    WindowRow(window: window, thresholds: AppSettings.shared.thresholds(for: account), style: style)
                     if !compact {
                         PaceLine(pace: store.pace(for: account, window: window), window: window, fontSize: style.detailSize)
                             .padding(.leading, style.labelWidth + style.barSpacing)
                     }
                 }
-                if !compact, AppSettings.shared.showWeekHistory, snapshot?.windows.contains(where: { $0.label == UsageWindow.weekLabel }) == true {
+                if !compact, AppSettings.shared.showWeekHistory, snapshot?.windows.contains(where: \.isWeek) == true {
                     WeekChart(days: store.weekHistory.lastSevenDays(accountID: account.id),
                               labelWidth: style.labelWidth, labelSize: style.labelSize)
                 }
@@ -94,10 +94,11 @@ struct AccountRow: View {
 /// One limit on a single line: label · bar · % left · reset.
 struct WindowRow: View {
     let window: UsageWindow
+    let thresholds: Thresholds
     let style: PanelStyle
 
     var body: some View {
-        let level = UsageWindow.level(window.usedPercent)
+        let level = thresholds.level(left: window.remainingPercent)
         HStack(spacing: style.barSpacing) {
             Text(window.label).font(.system(size: style.labelSize)).foregroundStyle(.secondary)
                 .frame(width: style.labelWidth, alignment: .leading)
@@ -203,7 +204,7 @@ private struct PaceLine: View {
         case let .runsOut(date):
             Label(runsOutText(date), systemImage: "timer")
                 .font(.system(size: fontSize)).foregroundStyle(.orange)
-        case .lasts where window.label == UsageWindow.fiveHourLabel:
+        case .lasts where window.isFiveHour:
             Label(tr("A este ritmo llegas al reinicio", "At this pace it lasts until the reset"), systemImage: "timer")
                 .font(.system(size: fontSize)).foregroundStyle(.tertiary)
         default:
