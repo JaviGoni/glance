@@ -35,6 +35,24 @@ enum Changelog {
     @MainActor
     static var versions: [Entry] {
         [
+            Entry(version: "0.6", items: [
+                Item(symbol: "arrow.down.to.line.circle", color: .blue,
+                     title: tr("Aviso en la barra de menú", "Notice in the menu bar"),
+                     detail: tr("Un icono junto a los números indica que hay una nueva versión.",
+                                "An icon next to the numbers shows there's a new version.")),
+                Item(symbol: "dial.low", color: .orange,
+                     title: tr("Umbrales por cuenta", "Thresholds per account"),
+                     detail: tr("Cada cuenta puede tener su propio naranja y rojo, en Cuentas.",
+                                "Each account can have its own orange and red, in Accounts.")),
+                Item(symbol: "person.crop.circle.badge.minus", color: .red,
+                     title: tr("Quitar cuentas", "Remove accounts"),
+                     detail: tr("Quita de Glance las que ya no uses, sin cerrar su sesión.",
+                                "Remove the ones you no longer use from Glance, without signing out.")),
+                Item(symbol: "arrow.clockwise", color: .green,
+                     title: tr("Datos recientes", "Fresh numbers"),
+                     detail: tr("Glance actualiza los límites al abrir el panel.",
+                                "Glance refreshes the limits when you open the panel.")),
+            ]),
             Entry(version: "0.5", items: [
                 Item(symbol: "arrow.down.circle", color: .blue,
                      title: tr("Progreso al actualizar", "Update progress"),
@@ -66,8 +84,8 @@ enum Changelog {
                             "When you'll run out if you keep going, and how much you used each day.")),
             Item(symbol: "bell.badge", color: .red,
                  title: tr("Notificaciones", "Notifications"),
-                 detail: tr("Umbrales naranja y rojo, reinicios, ritmo, sesiones que caducan y un resumen cada mañana.",
-                            "Orange and red thresholds, resets, pace, expiring sessions, and a summary every morning.")),
+                 detail: tr("Umbrales naranja y rojo, también por cuenta, reinicios, ritmo, sesiones que caducan y un resumen cada mañana.",
+                            "Orange and red thresholds, also per account, resets, pace, expiring sessions, and a summary every morning.")),
             Item(symbol: "chart.xyaxis.line", color: .indigo,
                  title: tr("Estadísticas", "Statistics"),
                  detail: tr("Historial de 7 o 30 días, comparativa semanal, desglose de Claude, tokens y coste, créditos y sesiones activas.",

@@ -13,7 +13,7 @@
 Native macOS menu bar app that shows what's left of your Claude Code and Codex 5-hour and weekly limits.
 
 - **Menu bar:** remaining 5-hour and weekly percentage, with orange and red thresholds. The logo spins while Claude Code or Codex is working.
-- **Several accounts:** one per config folder (`~/.claude*`, `~/.codex*`).
+- **Several accounts:** one per config folder (`~/.claude*`, `~/.codex*`), each with its own thresholds if you want.
 - **Pace forecast:** when you'll run out if you keep going like this.
 - **Notifications:** low limits, resets, pace, expiring sessions and a daily summary.
 - **Statistics:** 7- or 30-day history, tokens per model, estimated Claude cost at API prices and active sessions.
