@@ -20,7 +20,8 @@ enum ClaudeFetcher {
                 snap.plan = org
             }
         }
-        snap.model = lastModel(in: dir.appendingPathComponent("projects"))
+        await LogIndex.shared.update([(.claude, dir)])
+        snap.model = await LogIndex.shared.latestModel(in: dir)
 
         let (candidates, keychainFailed) = await ClaudeSession.credentials(for: account)
         guard !candidates.isEmpty else {
@@ -132,17 +133,5 @@ enum ClaudeFetcher {
             add(key, id: key, label: key.replacingOccurrences(of: "_", with: " ").capitalized)
         }
         return result
-    }
-
-    private static func lastModel(in projects: URL) -> String? {
-        guard let file = Support.newestJSONL(in: projects) else { return nil }
-        for line in Support.tailJSONLines(of: file) {
-            if let message = line["message"] as? [String: Any],
-               message["role"] as? String == "assistant",
-               let model = message["model"] as? String, !model.hasPrefix("<") {
-                return model
-            }
-        }
-        return nil
     }
 }

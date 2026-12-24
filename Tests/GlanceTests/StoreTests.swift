@@ -6,6 +6,7 @@ import Testing
 @MainActor
 struct StoreTests {
     private let account = AccountConfig(provider: .codex, path: "~/.codex-test")
+    private let defaults = TestDefaults()
 
     /// Answers with the given snapshots in order, then repeats the last one.
     private actor Script {
@@ -28,7 +29,7 @@ struct StoreTests {
 
     private func store(_ script: Script) -> UsageStore {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("glance-store-\(UUID().uuidString).json")
-        return UsageStore(accounts: [account], weekHistory: WeekHistory(url: url)) { _, force in await script.next(force: force) }
+        return UsageStore(accounts: [account], weekHistory: WeekHistory(url: url), defaults: defaults.store) { _, force in await script.next(force: force) }
     }
 
     private func used(_ store: UsageStore) -> Double? { store.snapshots[account.id]?.windows.first?.usedPercent }
@@ -69,7 +70,7 @@ struct StoreTests {
     @Test func refreshNowDuringARefreshRunsAfterIt() async {
         let script = Script([reading(1, at: 1)])
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("glance-store-\(UUID().uuidString).json")
-        let store = UsageStore(accounts: [account], weekHistory: WeekHistory(url: url)) { _, force in
+        let store = UsageStore(accounts: [account], weekHistory: WeekHistory(url: url), defaults: defaults.store) { _, force in
             try? await Task.sleep(for: .milliseconds(100))
             return await script.next(force: force)
         }
@@ -88,6 +89,41 @@ struct StoreTests {
         await store.refreshIfStale()
         await store.refreshIfStale()
         #expect(await script.forced == [false])
+    }
+
+    @Test func aRemovedAccountStaysAwayUntilAskedFor() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("glance-home-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".codex-work"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data().write(to: home.appendingPathComponent(".codex-work/config.toml"))
+        let store = store(Script([reading(20, at: 1000), reading(30, at: 1100)]))
+        store.discoverNewFolders(in: home)
+        await store.refresh()
+        let found = try #require(store.accounts.first { $0.path.hasSuffix(".codex-work") })
+        #expect(store.accounts.count == 2)
+
+        store.removeAccount(found.id)
+        #expect(store.snapshots[found.id] == nil)
+        #expect(store.weekHistory.lastSevenDays(accountID: found.id).allSatisfy { $0.used == 0 })
+        store.discoverNewFolders(in: home)
+        #expect(store.accounts == [account])
+        store.discoverNewFolders(includingRemoved: true, in: home)
+        #expect(store.accounts.count == 2)
+    }
+
+    /// Removed while its numbers were on the way: they don't bring anything back.
+    @Test func removingDuringARefresh() async {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("glance-store-\(UUID().uuidString).json")
+        let snapshot = reading(20, at: 1000)
+        let store = UsageStore(accounts: [account], weekHistory: WeekHistory(url: url), defaults: defaults.store) { _, _ in
+            try? await Task.sleep(for: .milliseconds(100))
+            return snapshot
+        }
+        let running = Task { await store.refresh() }
+        while !store.isRefreshing { await Task.yield() }
+        store.removeAccount(account.id)
+        await running.value
+        #expect(store.snapshots.isEmpty)
     }
 }
 
@@ -134,5 +170,26 @@ struct AlertTests {
         #expect(try JSONDecoder().decode(AccountConfig.self, from: JSONEncoder().encode(account)) == account)
         account.thresholds = Thresholds(orange: 40, red: 15)
         #expect(try JSONDecoder().decode(AccountConfig.self, from: JSONEncoder().encode(account)) == account)
+    }
+
+    @Test func paceAlertsAreSoonAndSpaced() {
+        let hour = 3600.0, day = 86_400.0
+        #expect(Notifier.isPaceDue(left: 0.9 * hour, length: 5 * hour, sinceLast: nil))
+        #expect(!Notifier.isPaceDue(left: 1.1 * hour, length: 5 * hour, sinceLast: nil)) // too early to bother
+        #expect(!Notifier.isPaceDue(left: -1, length: 5 * hour, sinceLast: nil))
+        #expect(!Notifier.isPaceDue(left: hour / 2, length: 5 * hour, sinceLast: 4.9 * hour)) // one every 5 hours
+        #expect(Notifier.isPaceDue(left: hour / 2, length: 5 * hour, sinceLast: 5 * hour))
+        #expect(Notifier.isPaceDue(left: 0.9 * day, length: 7 * day, sinceLast: nil))
+        #expect(!Notifier.isPaceDue(left: 0.9 * day, length: 7 * day, sinceLast: 6 * day)) // one a week
+    }
+
+    @Test func dailySummaryOnceADayFromItsHour() {
+        func due(_ hour: Int, from start: Int? = 9, last: String? = "2026-12-23") -> Bool {
+            Notifier.isSummaryDue(at: hour, from: start, today: "2026-12-24", lastSent: last)
+        }
+        #expect([8, 9, 11, 12].map { due($0) } == [false, true, true, false]) // up to 3 hours late
+        #expect(due(9, last: nil))
+        #expect(!due(9, last: "2026-12-24"))
+        #expect(!due(9, from: nil))
     }
 }

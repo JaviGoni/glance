@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.onNewVersion = { [weak self] in self?.notifier.notifyUpdate($0) }
         Updater.shared.start()
         workMonitor.onChange = { [weak self] _ in self?.updateSpin() }
+        observeScreens()
         observeAnimationSetting()
         observeAccounts()
 
@@ -150,19 +151,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Runs the spin timer only while some provider is working.
+    /// Runs the spin timer only while some provider is working and there's a screen to see it on.
+    /// Four steps a second: AppKit redraws the item for every display each time its image changes,
+    /// and twice as many steps took 10 % of a core.
     private func updateSpin() {
-        if workMonitor.working.isEmpty {
+        if workMonitor.working.isEmpty || screensAsleep {
             spinTimer?.invalidate()
             spinTimer = nil
             spinAngle = 0
             updateLabel()
         } else if spinTimer == nil {
-            spinTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            spinTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.spinAngle = (self.spinAngle + 30).truncatingRemainder(dividingBy: 360)
                     self.updateLabel()
+                }
+            }
+            spinTimer?.tolerance = 0.05
+        }
+    }
+
+    private var screensAsleep = false
+
+    private func observeScreens() {
+        for (name, asleep) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.screensAsleep = asleep
+                    self?.updateSpin()
                 }
             }
         }
@@ -213,10 +230,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.titleVisibility = .hidden
             window.isReleasedWhenClosed = false
             window.center()
+            window.setFrameAutosaveName("GlanceSettings")
+            // Closed, it goes away: what it shows stops updating, and it's read again next time.
+            settingsClosed = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.forgetSettingsWindow() } // once it has finished closing
+            }
             accountsWindow = window
         }
         NSApp.activate(ignoringOtherApps: true)
         accountsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private var settingsClosed: NSObjectProtocol?
+
+    private func forgetSettingsWindow() {
+        if let settingsClosed { NotificationCenter.default.removeObserver(settingsClosed) }
+        settingsClosed = nil
+        accountsWindow?.setFrameAutosaveName("") // free for the next one
+        accountsWindow = nil
     }
 
     /// Re-renders the status item whenever the numbers it shows change.

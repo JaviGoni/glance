@@ -111,8 +111,11 @@ final class AppSettings {
         return false
     }
 
-    private init() {
-        let d = UserDefaults.standard
+    @ObservationIgnored private let defaults: UserDefaults
+
+    /// Tests pass their own `defaults`.
+    init(defaults d: UserDefaults = .standard) {
+        defaults = d
         lowAlerts = d.object(forKey: DefaultsKey.lowAlerts) as? Bool ?? true
         thresholds = Thresholds(orange: d.object(forKey: DefaultsKey.alertRemaining) as? Int ?? 20,
                                 red: d.object(forKey: DefaultsKey.redRemaining) as? Int ?? 10)
@@ -141,7 +144,7 @@ final class AppSettings {
     func thresholds(for account: AccountConfig) -> Thresholds { account.thresholds ?? thresholds }
 
     private func save() {
-        let d = UserDefaults.standard
+        let d = defaults
         d.set(lowAlerts, forKey: DefaultsKey.lowAlerts)
         d.set(thresholds.orange, forKey: DefaultsKey.alertRemaining)
         d.set(thresholds.red, forKey: DefaultsKey.redRemaining)

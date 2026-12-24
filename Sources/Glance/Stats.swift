@@ -61,20 +61,26 @@ enum Stats {
         return byModel.values.sorted { $0.total > $1.total }
     }
 
-    /// Sessions whose log changed since `since`, newest first. Codex helper sessions (subagents
-    /// such as its guardian) are left out.
-    static func sessions(claudeDirs: [URL], codexDirs: [URL], since: Date) async -> [ActiveSession] {
-        let index = LogIndex.shared
+    /// Sessions with activity since `since`, newest first. The ones a CLI starts by itself aren't
+    /// listed; what Claude Code's subagents do counts as activity of the session that started them.
+    static func sessions(claudeDirs: [URL], codexDirs: [URL], since: Date, index: LogIndex = .shared) async -> [ActiveSession] {
         await index.update(claudeDirs.map { (.claude, $0) } + codexDirs.map { (.codex, $0) })
-        return await index.files(in: claudeDirs + codexDirs, since: since)
-            .filter { !$0.info.isHelper }
+        let files = await index.files(in: claudeDirs + codexDirs, since: Date().addingTimeInterval(-LogIndex.horizon))
+        var subagents: [String: Date] = [:]
+        for file in files where file.info.isHelper {
+            guard let parent = LogIndex.parentSession(of: file.path) else { continue }
+            subagents[parent] = max(subagents[parent] ?? .distantPast, file.info.modified)
+        }
+        return files.filter { !$0.info.isHelper }
             .map { file in
                 let url = URL(fileURLWithPath: file.path)
                 let project = file.info.cwd.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? url.deletingLastPathComponent().lastPathComponent
                 return ActiveSession(path: file.path, provider: file.info.provider, project: project,
-                                     model: file.info.model, lastActivity: file.info.modified)
+                                     model: file.info.model.map(ModelName.short),
+                                     lastActivity: max(file.info.modified, subagents[file.path] ?? .distantPast))
             }
+            .filter { $0.lastActivity >= since }
             .sorted { $0.lastActivity > $1.lastActivity }
     }
 

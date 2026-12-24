@@ -123,11 +123,25 @@ enum ClaudePrices {
 @Observable
 final class PriceFeed {
     static let shared = PriceFeed()
-    static let url = URL(string: "https://raw.githubusercontent.com/\(UpdateRelease.repository)/main/data/prices.json")!
+    nonisolated static let url = URL(string: "https://raw.githubusercontent.com/\(UpdateRelease.repository)/main/data/prices.json")!
 
     /// The table in use, so the costs on screen follow a new download.
     private(set) var table = ClaudePrices.current
     @ObservationIgnored private var lastCheck: Date?
+    @ObservationIgnored private let download: @Sendable () async throws -> Data
+
+    /// `download` gets the file; tests pass their own.
+    init(download: @escaping @Sendable () async throws -> Data = { try await PriceFeed.published() }) {
+        self.download = download
+    }
+
+    private nonisolated static func published() async throws -> Data {
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw FetchError.http(status) }
+        return data
+    }
 
     /// "23 de diciembre de 2026", or nil without prices.
     var updatedText: String? {
@@ -140,10 +154,7 @@ final class PriceFeed {
     func refreshIfDue() async {
         if let lastCheck, Date().timeIntervalSince(lastCheck) < 86_400 { return }
         do {
-            let request = URLRequest(url: Self.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard status == 200 else { throw FetchError.http(status) }
+            let data = try await download()
             lastCheck = Date()
             guard ClaudePrices.use(data) else {
                 Support.log("prices: the downloaded file isn't valid, keeping \(table.updated)")

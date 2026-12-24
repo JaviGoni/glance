@@ -151,4 +151,37 @@ struct LogTests {
         #expect(used([(1, 40, reset), (2, 0, nil), (3, 3, 2 * reset)]) == [3])
         #expect(used([(1, 40, reset), (2, 1, reset + 2 * day)]) == [1]) // Codex reset it early
     }
+
+    /// Claude Code's subagents write their own logs: not sessions, but activity of the one that
+    /// started them. Nor is their model the one the user chose.
+    @Test func subagentsBelongToTheirSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("glance-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ path: String, model: String, minutesAgo: Double) throws {
+            let file = root.appendingPathComponent("projects/demo/" + path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let line = message("a", output: 1).replacingOccurrences(of: "claude-opus-5-6", with: model)
+            try line.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-minutesAgo * 60)], ofItemAtPath: file.path)
+        }
+        try write("one.jsonl", model: "claude-opus-5-6", minutesAgo: 60)
+        try write("one/subagents/agent-1.jsonl", model: "claude-haiku-5-5", minutesAgo: 1)
+        try write("one/subagents/agent-2.jsonl", model: "claude-haiku-5-5", minutesAgo: 2)
+        try write("two.jsonl", model: "claude-sonnet-5-6", minutesAgo: 90)
+        let index = LogIndex(storeURL: root.appendingPathComponent("index.json"))
+        let active = await Stats.sessions(claudeDirs: [root], codexDirs: [], since: Date().addingTimeInterval(-15 * 60), index: index)
+        #expect(active.map(\.model) == ["Opus 5.6"])
+        #expect(await index.latestModel(in: root) == "claude-opus-5-6")
+        #expect(await index.hourTokens(in: [root], since: Date(timeIntervalSince1970: 0)).count == 4) // their tokens still count
+    }
+
+    @Test(arguments: [
+        ("claude-opus-5-6", "Opus 5.6"), ("claude-opus-5", "Opus 5"), ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+        ("claude-opus-4-20250514", "Opus 4"), ("claude-3-5-sonnet-20241022", "Sonnet 3.5"), ("claude-fable-5-latest", "Fable 5 latest"),
+        ("gpt-6-luna", "GPT-6 Luna"), ("gpt-5.1-codex-max", "GPT-5.1 Codex Max"), ("codex", "codex"),
+        ("claude-opus-5-6[1m]", "claude-opus-5-6[1m]"), ("o3-mini", "o3-mini"), ("claude", "claude"), ("", ""),
+    ])
+    func modelNames(id: String, name: String) {
+        #expect(ModelName.short(id) == name)
+    }
 }

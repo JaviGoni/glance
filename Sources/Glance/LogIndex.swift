@@ -139,7 +139,7 @@ actor LogIndex {
         var cwd: String?
         /// Latest model seen (Claude: last assistant message; Codex: last turn context).
         var model: String?
-        /// Codex sessions started by Codex itself.
+        /// Sessions a CLI starts by itself: Codex's guardian, Claude Code's subagents.
         var isHelper = false
     }
 
@@ -181,7 +181,7 @@ actor LogIndex {
     private var longPromptLimits: [String: Double] = [:]
     static let horizon: TimeInterval = 31 * 86_400
     /// Bump when what's stored per file changes, so an old index is rebuilt instead of misread.
-    private static let formatVersion = 5
+    private static let formatVersion = 6
     private let storeURL: URL
     private let chunkSize: Int
 
@@ -263,6 +263,11 @@ actor LogIndex {
         .map { ($0.key, $0.value.info) }
     }
 
+    /// The model used last in the sessions under `folder`, leaving out the ones the CLI starts itself.
+    func latestModel(in folder: URL) -> String? {
+        matching([folder]).map(\.info).filter { !$0.isHelper && $0.model != nil }.max { $0.modified < $1.modified }?.model
+    }
+
     private func matching(_ folders: [URL]) -> [FileState] {
         let prefixes = Self.prefixes(folders)
         return files.filter { path, _ in prefixes.contains { path.hasPrefix($0) } }.map(\.value)
@@ -274,9 +279,17 @@ actor LogIndex {
         folders.map { $0.resolvingSymlinksInPath().path + "/" }
     }
 
+    /// Claude Code keeps a session's subagents in a folder next to its log:
+    /// `<session>/subagents/agent-1.jsonl` belongs to `<session>.jsonl`. Nil for any other log.
+    static func parentSession(of path: String) -> String? {
+        path.range(of: "/subagents/").map { path[..<$0.lowerBound] + ".jsonl" }
+    }
+
     private func read(_ url: URL, provider: Provider, modified: Date, size: UInt64) {
-        var state = files[url.path] ?? FileState(info: FileInfo(provider: provider, modified: modified))
-        if size < state.offset { state = FileState(info: FileInfo(provider: provider, modified: modified)) } // rewritten
+        let new = FileState(info: FileInfo(provider: provider, modified: modified,
+                                           isHelper: provider == .claude && Self.parentSession(of: url.path) != nil))
+        var state = files[url.path] ?? new
+        if size < state.offset { state = new } // rewritten
         guard let handle = try? FileHandle(forReadingFrom: url) else { return }
         defer { try? handle.close() }
         try? handle.seek(toOffset: state.offset)

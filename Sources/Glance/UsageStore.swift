@@ -31,7 +31,8 @@ final class UsageStore {
     typealias Fetch = @Sendable (AccountConfig, Bool) async -> AccountSnapshot
 
     /// For tests: these accounts only, nothing read from or saved to the user's data, no refresh loops.
-    init(accounts: [AccountConfig], weekHistory: WeekHistory, fetch: @escaping Fetch) {
+    init(accounts: [AccountConfig], weekHistory: WeekHistory, defaults: UserDefaults, fetch: @escaping Fetch) {
+        self.defaults = defaults
         self.accounts = accounts
         self.weekHistory = weekHistory
         self.fetch = fetch
@@ -40,6 +41,7 @@ final class UsageStore {
 
     init(notifier: Notifier? = nil) {
         self.notifier = notifier
+        defaults = .standard
         weekHistory = WeekHistory()
         fetch = { account, force in
             switch account.provider {
@@ -47,7 +49,7 @@ final class UsageStore {
             case .codex: await CodexFetcher.fetch(account)
             }
         }
-        if let data = UserDefaults.standard.data(forKey: DefaultsKey.accounts),
+        if let data = defaults.data(forKey: DefaultsKey.accounts),
            let saved = try? JSONDecoder().decode([AccountConfig].self, from: data) {
             accounts = saved
         }
@@ -131,6 +133,7 @@ final class UsageStore {
                 group.addTask { (account.id, await fetch(account, force)) }
             }
             for await (id, result) in group {
+                guard accounts.contains(where: { $0.id == id }) else { continue } // removed meanwhile
                 var snap = result
                 if let account = targets.first(where: { $0.id == id }) {
                     notifier?.checkConnection(account, name: displayName(account), problem: snap.problem)
@@ -211,6 +214,25 @@ final class UsageStore {
         return abs(a.timeIntervalSince(b)) < 120
     }
 
+    /// Folders of accounts the user removed, so they don't come back by themselves at the next launch.
+    @ObservationIgnored private let defaults: UserDefaults
+    private var removedFolders: Set<String> {
+        get { Set(defaults.stringArray(forKey: DefaultsKey.removedFolders) ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: DefaultsKey.removedFolders) }
+    }
+
+    /// Glance forgets the account: its numbers, its history and Glance's own copy of the session.
+    /// The folder and the CLI's session aren't touched.
+    func removeAccount(_ id: UUID) {
+        guard let account = accounts.first(where: { $0.id == id }) else { return }
+        removedFolders.insert(account.url.standardizedFileURL.path)
+        accounts.removeAll { $0.id == id }
+        snapshots[id] = nil
+        retries[id] = nil
+        weekHistory.forget(accountID: id)
+        if account.provider == .claude { try? FileManager.default.removeItem(at: ClaudeSession.ownCopy(of: account)) }
+    }
+
     /// Moves an account up (-1) or down (+1) among the accounts of its provider; that order is the
     /// order in the panel.
     func moveAccount(_ id: UUID, by offset: Int) {
@@ -238,26 +260,32 @@ final class UsageStore {
     }
 
     /// Adds `~/.claude*` and `~/.codex*` folders that look like config dirs and aren't tracked yet.
-    func discoverNewFolders() {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+    /// The ones the user removed only count when they ask to look for folders (`includingRemoved`).
+    func discoverNewFolders(includingRemoved: Bool = false, in home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        if includingRemoved { removedFolders = [] }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []
-        let known = Set(accounts.map { $0.url.standardizedFileURL.path })
+        let known = Set(accounts.map { $0.url.standardizedFileURL.path }).union(removedFolders)
         for name in names.sorted() {
             let url = home.appendingPathComponent(name)
             guard !known.contains(url.standardizedFileURL.path), let provider = Self.detectProvider(at: url) else { continue }
             guard name.hasPrefix(".claude") || name.hasPrefix(".codex") else { continue }
-            accounts.append(AccountConfig(provider: provider, path: "~/" + name))
+            accounts.append(AccountConfig(provider: provider, path: Self.shortPath(url)))
         }
     }
 
     func addFolder(_ url: URL) -> Bool {
         guard let provider = Self.detectProvider(at: url),
               !accounts.contains(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) else { return false }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let path = url.path.hasPrefix(home) ? "~" + url.path.dropFirst(home.count) : url.path
-        accounts.append(AccountConfig(provider: provider, path: path))
+        removedFolders.remove(url.standardizedFileURL.path)
+        accounts.append(AccountConfig(provider: provider, path: Self.shortPath(url)))
         Task { await refresh() }
         return true
+    }
+
+    /// "~/.claude" for folders in the user's home.
+    private static func shortPath(_ url: URL) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
+        return url.path.hasPrefix(home) ? "~/" + url.path.dropFirst(home.count) : url.path
     }
 
     func displayName(_ account: AccountConfig) -> String {
@@ -275,7 +303,7 @@ final class UsageStore {
 
     private func save() {
         if let data = try? JSONEncoder().encode(accounts) {
-            UserDefaults.standard.set(data, forKey: DefaultsKey.accounts)
+            defaults.set(data, forKey: DefaultsKey.accounts)
         }
     }
 }

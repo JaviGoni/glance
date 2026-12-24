@@ -73,7 +73,18 @@ struct StatsPane: View {
                             active: sessions, last: lastSessions, loading: loading)
             }
         }
-        .task(id: PriceFeed.shared.table) { await load() } // again if new prices arrive
+        // Again when the prices or the accounts change, and every half a minute while it's open.
+        .task(id: Source(prices: PriceFeed.shared.table, folders: accounts.map(\.url))) {
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    private struct Source: Equatable {
+        let prices: PriceTable
+        let folders: [URL]
     }
 
     // MARK: Card contents
@@ -132,7 +143,7 @@ struct StatsPane: View {
             VStack(spacing: 8) {
                 ForEach(week, id: \.model) { model in
                     HStack {
-                        Text(model.model).font(.system(size: 12, design: .monospaced))
+                        Text(ModelName.short(model.model)).font(.system(size: 12)).help(model.model)
                         Spacer()
                         Text(Self.tokens(model.total)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                         Text(model.estimatedCost.map(Self.money) ?? "—").font(.system(size: 12).monospacedDigit())
@@ -175,6 +186,7 @@ struct StatsPane: View {
                       await Stats.tokens(claudeDirs: claudeDirs, codexDirs: codexDirs, since: weekStart),
                       await Stats.activeSessions(claudeDirs: claudeDirs, codexDirs: codexDirs),
                       await Stats.lastSessions(claudeDirs: claudeDirs, codexDirs: codexDirs))
+        guard !Task.isCancelled else { return }
         // Models grouped by provider in the user's order (Claude first by default), biggest first inside.
         let order = settings.providerOrder
         let rank = { (m: ModelTokens) in order.firstIndex(of: m.model.hasPrefix("claude") ? .claude : .codex) ?? 0 }

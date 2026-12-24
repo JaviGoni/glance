@@ -120,16 +120,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Morning summary, once a day from the chosen hour and for 3 hours after it (if the Mac was
     /// asleep at that time); later than that the day is skipped.
     func sendDailySummaryIfDue(lines: [String]) {
-        guard let start = settings.dailySummaryHour, !lines.isEmpty else { return }
+        guard !lines.isEmpty else { return }
         let now = Date()
-        let hour = Calendar.current.component(.hour, from: now)
-        guard (start..<start + 3).contains(hour) else { return }
         let today = ISO8601DateFormatter.string(from: now, timeZone: .current, formatOptions: [.withFullDate])
-        guard UserDefaults.standard.string(forKey: DefaultsKey.dailySummaryDate) != today else { return }
+        guard Self.isSummaryDue(at: Calendar.current.component(.hour, from: now), from: settings.dailySummaryHour, today: today,
+                                lastSent: UserDefaults.standard.string(forKey: DefaultsKey.dailySummaryDate)) else { return }
         UserDefaults.standard.set(today, forKey: DefaultsKey.dailySummaryDate)
 
         send("summary|\(today)", title: tr("Tu resumen de hoy", "Your summary for today"),
              body: lines.joined(separator: "\n"))
+    }
+
+    nonisolated static func isSummaryDue(at hour: Int, from start: Int?, today: String, lastSent: String?) -> Bool {
+        guard let start else { return false }
+        return (start..<start + 3).contains(hour) && lastSent != today
     }
 
     /// Once per outage: when an account starts needing the user (see `deservesAlert`). Cleared when it works again,
@@ -196,13 +200,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard settings.paceAlerts, !account.muted, case let .runsOut(date)? = pace else { return }
         let length = window.windowSeconds ?? 18_000
         let left = date.timeIntervalSinceNow
-        let horizon: TimeInterval = length <= 18_000 ? 3600 : 86_400
-        guard left > 0, left <= horizon else { return }
-
-        // Cooldown by elapsed time, not by reset time, which can shift slightly between readings.
         let key = "\(account.id)|\(window.id)"
         var lastSent = UserDefaults.standard.dictionary(forKey: DefaultsKey.paceSent) as? [String: Double] ?? [:]
-        if let last = lastSent[key], Date().timeIntervalSince1970 - last < length { return }
+        guard Self.isPaceDue(left: left, length: length, sinceLast: lastSent[key].map { Date().timeIntervalSince1970 - $0 }) else { return }
         lastSent[key] = Date().timeIntervalSince1970
         UserDefaults.standard.set(lastSent, forKey: DefaultsKey.paceSent)
 
@@ -212,6 +212,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             : window.isFiveHour ? tr("las 5 horas", "the 5-hour limit") : window.label
         send("pace|\(key)", title: "\(account.provider.title) · \(name)",
              body: tr("A este ritmo te quedas sin \(limit) en \(duration)", "At this pace you'll run out of \(limit) in \(duration)"))
+    }
+
+    /// `left`: seconds until it runs out. `sinceLast`: seconds since the last alert for that limit; by
+    /// elapsed time, not by reset time, which can shift slightly between readings.
+    nonisolated static func isPaceDue(left: TimeInterval, length: TimeInterval, sinceLast: TimeInterval?) -> Bool {
+        let horizon: TimeInterval = length <= 18_000 ? 3600 : 86_400
+        return left > 0 && left <= horizon && (sinceLast ?? .infinity) >= length
     }
 
     /// "de las 5 horas" / "del límite semanal" (English: "of the 5-hour limit" / "of the weekly limit").

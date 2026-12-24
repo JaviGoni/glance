@@ -168,11 +168,15 @@ enum ClaudeSession {
         return best
     }
 
+    static func ownCopy(of account: AccountConfig) -> URL {
+        Support.privateFile("claude-\(Support.sha256Prefix(account.url.path, length: 12)).json")
+    }
+
     /// Every copy of the account's session: Claude Code's (Keychain item, hashed suffix for custom
     /// config dirs, or `.credentials.json`) and Glance's private one. `keychainFailed` tells a Keychain
     /// that didn't answer from one without the item.
     static func credentials(for account: AccountConfig) async -> (found: [StoredCredentials], keychainFailed: Bool) {
-        let ownURL = Support.privateFile("claude-\(Support.sha256Prefix(account.url.path, length: 12)).json")
+        let ownURL = ownCopy(of: account)
         var candidates: [StoredCredentials] = []
 
         if let json = Support.readJSON(ownURL), json["claudeAiOauth"] is [String: Any] {

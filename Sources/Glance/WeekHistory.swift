@@ -28,6 +28,16 @@ final class WeekHistory {
         samples[key] = list
         // Accounts that are gone stop getting readings; forget them after the same month.
         samples = samples.filter { now - ($0.value.last?.t ?? 0) <= 31 * 86_400 }
+        save()
+    }
+
+    func forget(accountID: UUID) {
+        samples[accountID.uuidString] = nil
+        estimates[accountID.uuidString] = nil
+        save()
+    }
+
+    private func save() {
         if let data = try? JSONEncoder().encode(samples) { try? Support.writePrivate(data, to: url) }
     }
 

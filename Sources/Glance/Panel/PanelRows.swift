@@ -50,7 +50,7 @@ struct AccountRow: View {
                     }
                 }
                 if !compact, let model = snapshot?.model {
-                    Label(model, systemImage: "cpu").font(.system(size: style.detailSize)).foregroundStyle(.secondary)
+                    Label(ModelName.short(model), systemImage: "cpu").font(.system(size: style.detailSize)).foregroundStyle(.secondary)
                 }
                 if snapshot == nil {
                     Text(tr("cargando…", "loading…")).font(.system(size: style.detailSize)).foregroundStyle(.tertiary)

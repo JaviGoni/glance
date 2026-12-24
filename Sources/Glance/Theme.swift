@@ -45,6 +45,7 @@ enum DefaultsKey {
     static let lastSeenVersion = "lastSeenVersion"
     static let notified = "notified.v1"
     static let paceSent = "paceSent.v1"
+    static let removedFolders = "removedFolders.v1"
     static let sessionEndSent = "sessionEndSent.v1"
     static let updateNotified = "updateNotified.v1"
     static let welcomeShown = "welcomeShown"

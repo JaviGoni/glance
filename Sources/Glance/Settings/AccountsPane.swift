@@ -24,7 +24,7 @@ struct AccountsPane: View {
                 Button(tr("Añadir carpeta…", "Add folder…"), systemImage: "folder.badge.plus", action: addFolder)
                 Button(tr("Buscar en ~", "Scan ~"), systemImage: "magnifyingglass") {
                     let before = store.accounts.count
-                    store.discoverNewFolders()
+                    store.discoverNewFolders(includingRemoved: true)
                     let added = store.accounts.count - before
                     message = tr("\(added) carpeta(s) nueva(s)", "\(added) new folder(s)")
                     Task { await store.refresh() }
@@ -129,7 +129,7 @@ struct ProviderAccountsCard: View {
     /// "persona@example.com · ~/.claude", "2 cuentas" or "No tienes Codex en este Mac".
     private func subtitle(_ accounts: [AccountConfig]) -> String {
         switch accounts.count {
-        case 0: return tr("No tienes \(provider.title) en este Mac.", "You don't have \(provider.title) on this Mac.")
+        case 0: return tr("No hay cuentas de \(provider.title).", "No \(provider.title) accounts.")
         case 1:
             let account = accounts[0]
             return [store.snapshots[account.id]?.email, account.path].compactMap { $0 }.joined(separator: " · ")
@@ -141,8 +141,10 @@ struct ProviderAccountsCard: View {
 /// An account's own settings, one labelled row each: notifications, thresholds and (with several
 /// accounts of the same provider) whether it shows.
 struct AccountSettingRows: View {
+    @Environment(UsageStore.self) private var store
     @Binding var account: AccountConfig
     let showsVisibility: Bool
+    @State private var confirmsRemoval = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -171,6 +173,18 @@ struct AccountSettingRows: View {
                 CardRow(title: tr("Rojo", "Red")) {
                     ThresholdSlider(value: own.red, range: thresholds.redRange, tint: .red)
                 }
+            }
+            CardDivider()
+            CardRow(title: tr("Quitar de Glance", "Remove from Glance")) {
+                Button(tr("Quitar…", "Remove…")) { confirmsRemoval = true }.controlSize(.small)
+            }
+            .alert(tr("¿Quitar \(store.displayName(account)) de Glance?", "Remove \(store.displayName(account)) from Glance?"),
+                   isPresented: $confirmsRemoval) {
+                Button(tr("Quitar", "Remove"), role: .destructive) { store.removeAccount(account.id) }
+                Button(tr("Cancelar", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(tr("Se borra su historial en Glance. No cambia nada en \(account.path) ni se cierra tu sesión. Para recuperar la cuenta, pulsa Buscar en ~ o Añadir carpeta.",
+                        "Its history in Glance is deleted. Nothing changes in \(account.path) and you stay signed in. To get the account back, use Scan ~ or Add folder."))
             }
         }
     }

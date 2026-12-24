@@ -10,19 +10,17 @@ struct UsageEvent: Sendable, Equatable {
 /// - Codex logs its weekly % over time, so its days are exact.
 /// - Claude Code only logs tokens, so the current weekly % is spread over the window's messages by
 ///   an approximate cost weight; days are estimates.
-/// Reads through `LogIndex`, so a refresh only parses what was appended to the logs.
+/// Reads from `LogIndex`, which the fetchers bring up to date first.
 enum Backfill {
     static func claude(dir: URL, week: UsageWindow?) async -> [UsageEvent] {
         guard let week, week.usedPercent > 0, let reset = week.resetsAt else { return [] }
         let index = LogIndex.shared
-        await index.update([(.claude, dir)])
         let hours = await index.hourTokens(in: [dir], since: Date().addingTimeInterval(-LogIndex.horizon))
         return claudeEvents(hours, weekUsed: week.usedPercent, windowStart: reset.addingTimeInterval(-604_800))
     }
 
     static func codex(dir: URL) async -> [UsageEvent] {
         let index = LogIndex.shared
-        await index.update([(.codex, dir)])
         let readings = await index.weeklyReadings(in: [dir], since: Date().addingTimeInterval(-LogIndex.horizon))
         return WeeklyUse.increases(readings)
     }

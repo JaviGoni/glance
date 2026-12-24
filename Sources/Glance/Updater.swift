@@ -23,6 +23,12 @@ final class Updater {
 
     @ObservationIgnored var onNewVersion: ((UpdateRelease) -> Void)?
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private let latest: @Sendable () async throws -> UpdateRelease?
+
+    /// `latest` asks for the last published version; tests pass their own.
+    init(latest: @escaping @Sendable () async throws -> UpdateRelease? = { try await Updater.published() }) {
+        self.latest = latest
+    }
 
     private static let interval: TimeInterval = 86_400
 
@@ -55,7 +61,7 @@ final class Updater {
         guard !isBusy else { return }
         phase = .checking
         do {
-            let release = try await Self.latest()
+            let release = try await latest()
             lastCheck = Date()
             available = release.flatMap { $0.build > Changelog.currentBuild ? $0 : nil }
             phase = .idle
@@ -98,7 +104,7 @@ final class Updater {
     }
 
     /// Nil when nothing is published yet or the release has no valid Glance zip.
-    private static func latest() async throws -> UpdateRelease? {
+    private nonisolated static func published() async throws -> UpdateRelease? {
         #if DEBUG
         // Debug builds only: a local server standing in for GitHub, to try a whole update.
         if let feed = ProcessInfo.processInfo.environment["GLANCE_UPDATE_FEED"], let url = URL(string: feed) {

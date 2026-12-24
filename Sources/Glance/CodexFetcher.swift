@@ -7,12 +7,8 @@ enum CodexFetcher {
     static func fetch(_ account: AccountConfig) async -> AccountSnapshot {
         let dir = account.url
         var snap = AccountSnapshot()
-        let latestSession = Support.newestJSONL(in: dir.appendingPathComponent("sessions"))
-        let lines = latestSession.map { Support.tailJSONLines(of: $0) } ?? []
-        snap.model = lines.lazy.compactMap { line -> String? in
-            guard line["type"] as? String == "turn_context" else { return nil }
-            return (line["payload"] as? [String: Any])?["model"] as? String
-        }.first
+        await LogIndex.shared.update([(.codex, dir)])
+        snap.model = await LogIndex.shared.latestModel(in: dir)
 
         let tokens = Support.readJSON(dir.appendingPathComponent("auth.json"))?["tokens"] as? [String: Any]
         if let idToken = tokens?["id_token"] as? String, let claims = Support.decodeJWT(idToken) {
@@ -42,7 +38,8 @@ enum CodexFetcher {
         }
 
         // Offline fallback: last `rate_limits` the CLI logged.
-        if let logged = loggedWindows(lines) {
+        let latestSession = Support.newestJSONL(in: dir.appendingPathComponent("sessions"))
+        if let logged = loggedWindows(latestSession.map { Support.tailJSONLines(of: $0) } ?? []) {
             snap.windows = logged.windows
             snap.updatedAt = logged.date
             snap.isFromLog = true
