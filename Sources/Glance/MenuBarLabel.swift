@@ -19,6 +19,8 @@ struct MenuBarLabel: Hashable {
     var spinning: Set<Provider> = []
     var angle: Double = 0
     var scale: CGFloat = 2
+    /// A newer Glance can be installed: adds an icon after the numbers.
+    var hasUpdate = false
 }
 
 /// Draws the label only when it changes, and keeps the frames of the spinning logo so a turn is
@@ -79,6 +81,12 @@ final class MenuBarLabelRenderer {
                     }
                 }
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
+            }
+            if label.hasUpdate {
+                Image(systemName: "arrow.down.to.line.circle.fill")
+                    .font(.system(size: 13, weight: .medium))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(base)
             }
         }
         .padding(.horizontal, 1)

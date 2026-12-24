@@ -252,7 +252,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let spinning = spinTimer == nil ? [] : workMonitor.working
         let label = MenuBarLabel(parts: parts, colored: settings.coloredMenuBar, dark: isDark, spinning: spinning,
-                                 angle: spinning.isEmpty ? 0 : spinAngle, scale: NSScreen.main?.backingScaleFactor ?? 2)
+                                 angle: spinning.isEmpty ? 0 : spinAngle, scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                 hasUpdate: Updater.shared.available != nil)
         guard labelRenderer.needsUpdate(to: label) else { return }
         if let image = labelRenderer.image(for: label) {
             button.image = image
@@ -265,7 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// One line per visible provider with both windows spelled out (whatever the menu bar shows).
     private func labelDescription() -> String {
-        let lines = settings.providerOrder.compactMap { provider -> String? in
+        var lines = settings.providerOrder.compactMap { provider -> String? in
             guard !store.accounts(for: provider).isEmpty else { return nil }
             let h = store.headline(for: provider)
             switch (h.short, h.week) {
@@ -279,6 +280,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             default:
                 return tr("\(provider.title): sin datos todavía", "\(provider.title): no data yet")
             }
+        }
+        if let release = Updater.shared.available {
+            let name = release.title(currentVersion: appShortVersion)
+            lines.append(tr("\(name) disponible", "\(name) available"))
         }
         return lines.isEmpty ? "Glance" : lines.joined(separator: "\n")
     }

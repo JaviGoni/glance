@@ -30,4 +30,17 @@ struct MenuBarLabelTests {
         let renderer = MenuBarLabelRenderer()
         #expect(renderer.image(for: MenuBarLabel(parts: [], colored: false, dark: false)) == nil)
     }
+
+    @Test func newVersionAddsAnIcon() throws {
+        let renderer = MenuBarLabelRenderer()
+        var updated = label()
+        updated.hasUpdate = true
+        #expect(renderer.needsUpdate(to: label()))
+        #expect(renderer.needsUpdate(to: updated))
+        let plain = try #require(renderer.image(for: label()))
+        let withIcon = try #require(renderer.image(for: updated))
+        #expect(withIcon.size.width > plain.size.width)
+        #expect(withIcon.size.height == plain.size.height)
+        #expect(withIcon.isTemplate)
+    }
 }

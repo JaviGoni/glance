@@ -48,7 +48,7 @@ This runs the tests and creates `build/Glance.app`. Move it to your Applications
 
 ## Updates
 
-Glance checks this repository's latest release when it opens and once a day. If there is a newer build, it sends a notification and shows an install button in the panel; it never installs by itself. Before replacing the app it checks the SHA-256 published by GitHub, the bundle, its build number and its code signature. Updates are not signed with a developer key, so they are as trustworthy as this GitHub account.
+Glance checks this repository's latest release when it opens and once a day. If there is a newer build, it sends a notification, adds an icon to the menu bar item and shows an install button in the panel; it never installs by itself. Before replacing the app it checks the SHA-256 published by GitHub, the bundle, its build number and its code signature. Updates are not signed with a developer key, so they are as trustworthy as this GitHub account.
 
 To publish one:
 
